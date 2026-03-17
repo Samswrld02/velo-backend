@@ -2,6 +2,8 @@
 
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\ContactController;
+use App\Http\Controllers\Api\V1\OrganizationController;
+use App\Http\Controllers\Api\V1\ProfileController;
 use App\Http\Controllers\Api\V1\TicketController;
 use App\Http\Controllers\Api\V1\TicketMessageController;
 use Illuminate\Support\Facades\Route;
@@ -19,7 +21,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         Route::get('/me', [AuthController::class, 'me'])->name('auth.me');
         Route::post('/logout', [AuthController::class, 'logout'])->name('auth.logout');
 
-        // GET /organizations (BE-12)
+        // Organizations — outside org middleware (no X-Organization-Id needed)
+        Route::get('/organizations', [OrganizationController::class, 'index'])->name('organizations.index');
 
         // Org-scoped routes (BE-05: SetCurrentOrganization middleware)
         Route::middleware('org')->group(function () {
@@ -33,6 +36,10 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             // Inboxes (BE-09)
             // Notifications (BE-10)
             // Profiles & Organizations (BE-12)
+            Route::patch('/organizations/{organization}', [OrganizationController::class, 'update'])->name('organizations.update');
+            Route::post('/organizations/{organization}/logo', [OrganizationController::class, 'uploadLogo'])->name('organizations.logo');
+            Route::get('/profiles', [ProfileController::class, 'index'])->name('profiles.index');
+            Route::patch('/profiles/{user}', [ProfileController::class, 'update'])->name('profiles.update');
             // Email Templates (BE-22)
             // Automation Rules (BE-23)
             // Discord (BE-24)
