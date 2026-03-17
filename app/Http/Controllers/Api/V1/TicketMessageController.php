@@ -124,9 +124,14 @@ class TicketMessageController extends Controller
             'div,span,'.
             'img[src|alt|title|class|style|width|height]'
         );
-        $config->set('URI.AllowedSchemes', ['http' => true, 'https' => true, 'data' => true]);
+        $config->set('URI.AllowedSchemes', ['http' => true, 'https' => true]);
         $config->set('HTML.TargetBlank', true);
-        $config->set('Cache.DefinitionImpl', null);
+
+        if (app()->environment('testing')) {
+            $config->set('Cache.DefinitionImpl', null);
+        } else {
+            $config->set('Cache.SerializerPath', storage_path('framework/htmlpurifier'));
+        }
 
         return (new \HTMLPurifier($config))->purify($html);
     }

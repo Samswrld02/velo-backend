@@ -20,7 +20,7 @@ class StoreMessageRequest extends FormRequest
         return [
             'body' => ['required', 'string'],
             'visibility' => ['required', Rule::enum(MessageVisibility::class)],
-            'author_type' => ['required', Rule::enum(MessageAuthorType::class)],
+            'author_type' => ['required', Rule::in([MessageAuthorType::Agent->value, MessageAuthorType::System->value])],
             'in_reply_to_message_id' => ['nullable', 'uuid', Rule::exists('ticket_messages', 'id')],
         ];
     }

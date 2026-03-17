@@ -164,6 +164,36 @@ test('store validation requires body, visibility, author_type', function () {
         ->assertJsonValidationErrors(['body', 'visibility', 'author_type']);
 });
 
+test('store on cross-org ticket returns 404', function () {
+    $otherOrg = Organization::factory()->create();
+    $otherInbox = Inbox::factory()->create(['organization_id' => $otherOrg->id]);
+    $otherContact = Contact::factory()->create(['organization_id' => $otherOrg->id]);
+    $otherTicket = Ticket::factory()->create([
+        'organization_id' => $otherOrg->id,
+        'inbox_id' => $otherInbox->id,
+        'requester_id' => $otherContact->id,
+    ]);
+
+    $this->actingAs($this->user)
+        ->postJson("/api/v1/tickets/{$otherTicket->id}/messages", [
+            'body' => '<p>Should fail</p>',
+            'visibility' => 'internal',
+            'author_type' => 'agent',
+        ], ['X-Organization-Id' => $this->org->id])
+        ->assertNotFound();
+});
+
+test('store rejects author_type contact', function () {
+    $this->actingAs($this->user)
+        ->postJson("/api/v1/tickets/{$this->ticket->id}/messages", [
+            'body' => '<p>Test</p>',
+            'visibility' => 'public',
+            'author_type' => 'contact',
+        ], ['X-Organization-Id' => $this->org->id])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['author_type']);
+});
+
 test('store validation rejects invalid visibility value', function () {
     $this->actingAs($this->user)
         ->postJson("/api/v1/tickets/{$this->ticket->id}/messages", [
