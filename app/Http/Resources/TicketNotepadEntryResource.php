@@ -5,6 +5,7 @@ namespace App\Http\Resources;
 use App\Models\TicketNotepadEntry;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\Storage;
 
 /** @mixin TicketNotepadEntry */
 class TicketNotepadEntryResource extends JsonResource
@@ -17,7 +18,7 @@ class TicketNotepadEntryResource extends JsonResource
             'ticket_id' => $this->ticket_id,
             'entry_type' => $this->entry_type,
             'content' => $this->content,
-            'file_url' => $this->file_url,
+            'file_url' => $this->file_url ? Storage::disk('public')->url($this->file_url) : null,
             'file_name' => $this->file_name,
             'language' => $this->language,
             'order_index' => $this->order_index,

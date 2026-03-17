@@ -46,7 +46,7 @@ class TicketNotepadController extends Controller
         if (in_array($validated['entry_type'], ['file', 'image']) && $request->hasFile('file')) {
             $file = $request->file('file');
             $path = Storage::disk('public')->putFile("notepad/{$ticket->id}", $file);
-            $data['file_url'] = Storage::disk('public')->url($path);
+            $data['file_url'] = $path;
             $data['file_name'] = $file->getClientOriginalName();
         }
 
@@ -103,8 +103,7 @@ class TicketNotepadController extends Controller
         }
 
         if ($entry->file_url) {
-            $path = str_replace(Storage::disk('public')->url(''), '', $entry->file_url);
-            Storage::disk('public')->delete($path);
+            Storage::disk('public')->delete($entry->file_url);
         }
 
         $entry->delete();

@@ -12,6 +12,7 @@ use App\Models\TicketAssignee;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 
 class TicketAssigneeController extends Controller
@@ -67,7 +68,7 @@ class TicketAssigneeController extends Controller
             ->setStatusCode(201);
     }
 
-    public function destroy(Ticket $ticket, TicketAssignee $assignee): Response
+    public function destroy(Request $request, Ticket $ticket, TicketAssignee $assignee): Response
     {
         $this->ensureOrganizationScope($ticket);
         $this->authorize('update', $ticket);
@@ -78,7 +79,7 @@ class TicketAssigneeController extends Controller
 
         $assignee->load('user');
         $assigneeName = $assignee->user->name;
-        $user = request()->user();
+        $user = $request->user();
         $organizationId = app('current_organization_id');
 
         $assignee->delete();

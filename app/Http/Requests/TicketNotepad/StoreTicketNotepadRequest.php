@@ -23,12 +23,13 @@ class StoreTicketNotepadRequest extends FormRequest
                 'nullable',
                 Rule::in(['javascript', 'typescript', 'python', 'html', 'css', 'json', 'sql', 'bash', 'plaintext']),
             ],
-            'file' => [
+            'file' => array_filter([
                 'required_if:entry_type,file',
                 'required_if:entry_type,image',
                 'file',
                 'max:10240',
-            ],
+                $this->input('entry_type') === 'image' ? 'mimes:jpg,jpeg,png,gif,webp,svg' : null,
+            ]),
         ];
     }
 }

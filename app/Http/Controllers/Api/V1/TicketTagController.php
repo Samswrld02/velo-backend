@@ -18,7 +18,9 @@ class TicketTagController extends Controller
     {
         $this->authorize('viewAny', TicketTag::class);
 
-        $tags = TicketTag::orderBy('name')->get();
+        $tags = TicketTag::where('organization_id', app('current_organization_id'))
+            ->orderBy('name')
+            ->get();
 
         return TicketTagResource::collection($tags)->response();
     }
@@ -48,7 +50,7 @@ class TicketTagController extends Controller
             ->setStatusCode(201);
     }
 
-    public function update(UpdateTicketTagRequest $request, TicketTag $tag): TicketTagResource
+    public function update(UpdateTicketTagRequest $request, TicketTag $tag): TicketTagResource|JsonResponse
     {
         $this->ensureOrganizationScope($tag);
         $this->authorize('update', $tag);
@@ -56,7 +58,7 @@ class TicketTagController extends Controller
         try {
             $tag->update($request->validated());
         } catch (UniqueConstraintViolationException) {
-            abort(422, 'Er bestaat al een tag met deze naam.');
+            return response()->json(['message' => 'Er bestaat al een tag met deze naam.'], 422);
         }
 
         return new TicketTagResource($tag);
