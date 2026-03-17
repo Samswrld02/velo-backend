@@ -492,6 +492,50 @@ test('admin can access notifications from any inbox', function () {
         ->assertNoContent();
 });
 
+test('admin index returns notifications from all org inboxes without InboxUser membership', function () {
+    Event::fake([NotificationCreated::class]);
+
+    $admin = User::factory()->create();
+    UserRole::create(['user_id' => $admin->id, 'role' => AppRole::Admin]);
+    OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $admin->id]);
+    // Admin is NOT added as InboxUser
+
+    Notification::create([
+        'inbox_id' => $this->inbox->id,
+        'ticket_id' => $this->ticket->id,
+        'type' => 'new_ticket',
+        'customer_name' => 'Jan',
+        'subject' => 'Admin Visible',
+        'ticket_number' => 9010,
+        'is_read' => false,
+    ]);
+
+    // Second inbox in same org — admin should see notifications from both
+    $otherInbox = Inbox::factory()->create(['organization_id' => $this->org->id]);
+    $otherContact = Contact::factory()->create(['organization_id' => $this->org->id]);
+    $otherTicket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $otherInbox->id,
+        'requester_id' => $otherContact->id,
+    ]);
+    Notification::create([
+        'inbox_id' => $otherInbox->id,
+        'ticket_id' => $otherTicket->id,
+        'type' => 'new_reply',
+        'customer_name' => 'Piet',
+        'subject' => 'Admin Also Visible',
+        'ticket_number' => 9011,
+        'is_read' => false,
+    ]);
+
+    $response = $this->actingAs($admin)
+        ->getJson('/api/v1/notifications', $this->headers);
+
+    $response->assertOk()
+        ->assertJsonCount(2, 'data')
+        ->assertJsonPath('unread_count', 2);
+});
+
 // --- Event dispatch ---
 
 test('creating a notification dispatches NotificationCreated event', function () {
