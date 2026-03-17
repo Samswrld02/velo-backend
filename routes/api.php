@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\TicketController;
+use App\Http\Controllers\Api\V1\TicketMessageController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->name('api.v1.')->group(function () {
@@ -23,6 +24,9 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         Route::middleware('org')->group(function () {
             // Tickets (BE-06, BE-07, BE-11)
             Route::apiResource('tickets', TicketController::class);
+            Route::get('tickets/{ticket}/messages', [TicketMessageController::class, 'index'])->name('tickets.messages.index');
+            Route::post('tickets/{ticket}/messages', [TicketMessageController::class, 'store'])->name('tickets.messages.store');
+            Route::post('tickets/{ticket}/reply', [TicketMessageController::class, 'reply'])->name('tickets.reply');
             // Contacts (BE-08)
             // Inboxes (BE-09)
             // Notifications (BE-10)
