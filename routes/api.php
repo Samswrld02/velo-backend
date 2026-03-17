@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\ContactController;
+use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\TicketController;
 use App\Http\Controllers\Api\V1\TicketMessageController;
 use Illuminate\Support\Facades\Route;
@@ -32,6 +33,10 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::apiResource('contacts', ContactController::class);
             // Inboxes (BE-09)
             // Notifications (BE-10)
+            Route::get('notifications', [NotificationController::class, 'index'])->name('notifications.index');
+            Route::patch('notifications/{notification}/read', [NotificationController::class, 'markRead'])->name('notifications.read');
+            Route::post('notifications/read-all', [NotificationController::class, 'markAllRead'])->name('notifications.read-all');
+            Route::delete('notifications/{notification}', [NotificationController::class, 'destroy'])->name('notifications.destroy');
             // Profiles & Organizations (BE-12)
             // Email Templates (BE-22)
             // Automation Rules (BE-23)

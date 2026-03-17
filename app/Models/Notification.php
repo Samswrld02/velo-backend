@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Events\NotificationCreated;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -32,6 +33,15 @@ class Notification extends Model
         static::creating(function (self $model): void {
             $model->created_at ??= now();
         });
+
+        static::created(function (self $notification): void {
+            $organizationId = $notification->inbox->organization_id;
+            NotificationCreated::dispatch(
+                $notification->id,
+                $notification->inbox_id,
+                $organizationId,
+            );
+        });
     }
 
     /**
@@ -41,6 +51,7 @@ class Notification extends Model
     {
         return [
             'is_read' => 'boolean',
+            'created_at' => 'datetime',
         ];
     }
 
