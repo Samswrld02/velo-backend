@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\ContactController;
+use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\TicketAssigneeController;
 use App\Http\Controllers\Api\V1\InboxController;
 use App\Http\Controllers\Api\V1\InboxUserController;
@@ -61,6 +62,10 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::post('inboxes/{inbox}/users', [InboxUserController::class, 'store'])->name('inboxes.users.store');
             Route::delete('inboxes/{inbox}/users/{user}', [InboxUserController::class, 'destroy'])->name('inboxes.users.destroy');
             // Notifications (BE-10)
+            Route::get('notifications', [NotificationController::class, 'index'])->name('notifications.index');
+            Route::patch('notifications/{notification}/read', [NotificationController::class, 'markRead'])->name('notifications.read');
+            Route::post('notifications/read-all', [NotificationController::class, 'markAllRead'])->name('notifications.read-all');
+            Route::delete('notifications/{notification}', [NotificationController::class, 'destroy'])->name('notifications.destroy');
             // Profiles & Organizations (BE-12)
             Route::patch('/organizations/{organization}', [OrganizationController::class, 'update'])->name('organizations.update');
             Route::post('/organizations/{organization}/logo', [OrganizationController::class, 'uploadLogo'])->name('organizations.logo');
