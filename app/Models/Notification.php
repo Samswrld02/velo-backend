@@ -35,12 +35,14 @@ class Notification extends Model
         });
 
         static::created(function (self $notification): void {
-            $organizationId = $notification->inbox->organization_id;
-            NotificationCreated::dispatch(
-                $notification->id,
-                $notification->inbox_id,
-                $organizationId,
-            );
+            $organizationId = $notification->inbox()->withoutGlobalScopes()->value('organization_id');
+            if ($organizationId) {
+                NotificationCreated::dispatch(
+                    $notification->id,
+                    $notification->inbox_id,
+                    $organizationId,
+                );
+            }
         });
     }
 

@@ -24,7 +24,9 @@ class NotificationController extends Controller
             ->limit(50)
             ->get();
 
-        $unreadCount = $notifications->where('is_read', false)->count();
+        $unreadCount = Notification::whereIn('inbox_id', $inboxIds)
+            ->where('is_read', false)
+            ->count();
 
         return response()->json([
             'data' => NotificationResource::collection($notifications),

@@ -33,28 +33,6 @@ beforeEach(function () {
     $this->headers = ['X-Organization-Id' => $this->org->id];
 });
 
-function createNotification(array $attributes = []): Notification
-{
-    Event::fake([NotificationCreated::class]);
-
-    $notification = Notification::create([
-        'inbox_id' => $attributes['inbox_id'] ?? test()->inbox->id,
-        'ticket_id' => $attributes['ticket_id'] ?? test()->ticket->id,
-        'type' => $attributes['type'] ?? 'new_ticket',
-        'customer_name' => $attributes['customer_name'] ?? 'Jan de Vries',
-        'subject' => $attributes['subject'] ?? 'Test Notificatie',
-        'ticket_number' => $attributes['ticket_number'] ?? rand(1000, 9999),
-        'is_read' => $attributes['is_read'] ?? false,
-    ]);
-
-    Event::assertDispatched(NotificationCreated::class);
-
-    // Restore normal event dispatching
-    Event::fake([]);
-
-    return $notification;
-}
-
 // --- Auth & Middleware ---
 
 test('unauthenticated request returns 401', function () {
