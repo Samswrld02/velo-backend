@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\TicketController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->name('api.v1.')->group(function () {
@@ -21,6 +22,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         // Org-scoped routes (BE-05: SetCurrentOrganization middleware)
         Route::middleware('org')->group(function () {
             // Tickets (BE-06, BE-07, BE-11)
+            Route::apiResource('tickets', TicketController::class);
             // Contacts (BE-08)
             // Inboxes (BE-09)
             // Notifications (BE-10)
