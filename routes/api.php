@@ -2,12 +2,13 @@
 
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\ContactController;
-use App\Http\Controllers\Api\V1\NotificationController;
-use App\Http\Controllers\Api\V1\TicketAssigneeController;
+use App\Http\Controllers\Api\V1\GmailOAuthController;
 use App\Http\Controllers\Api\V1\InboxController;
 use App\Http\Controllers\Api\V1\InboxUserController;
+use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\OrganizationController;
 use App\Http\Controllers\Api\V1\ProfileController;
+use App\Http\Controllers\Api\V1\TicketAssigneeController;
 use App\Http\Controllers\Api\V1\TicketController;
 use App\Http\Controllers\Api\V1\TicketMessageController;
 use App\Http\Controllers\Api\V1\TicketNotepadController;
@@ -71,6 +72,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::post('/organizations/{organization}/logo', [OrganizationController::class, 'uploadLogo'])->name('organizations.logo');
             Route::get('/profiles', [ProfileController::class, 'index'])->name('profiles.index');
             Route::patch('/profiles/{user}', [ProfileController::class, 'update'])->name('profiles.update');
+            // Gmail OAuth (BE-14)
+            Route::post('gmail/oauth/exchange', [GmailOAuthController::class, 'exchange'])->name('gmail.oauth.exchange');
             // Email Templates (BE-22)
             // Automation Rules (BE-23)
             // Discord (BE-24)
