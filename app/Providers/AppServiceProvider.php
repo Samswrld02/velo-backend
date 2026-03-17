@@ -7,6 +7,7 @@ use App\Models\Inbox;
 use App\Models\Notification;
 use App\Models\Organization;
 use App\Models\Ticket;
+use App\Models\TicketTag;
 use App\Models\User;
 use App\Observers\TicketNumberObserver;
 use App\Policies\ContactPolicy;
@@ -14,6 +15,7 @@ use App\Policies\InboxPolicy;
 use App\Policies\NotificationPolicy;
 use App\Policies\OrganizationPolicy;
 use App\Policies\TicketPolicy;
+use App\Policies\TicketTagPolicy;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -53,5 +55,6 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(Inbox::class, InboxPolicy::class);
         Gate::policy(Organization::class, OrganizationPolicy::class);
         Gate::policy(Notification::class, NotificationPolicy::class);
+        Gate::policy(TicketTag::class, TicketTagPolicy::class);
     }
 }

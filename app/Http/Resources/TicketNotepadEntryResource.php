@@ -1,0 +1,29 @@
+<?php
+
+namespace App\Http\Resources;
+
+use App\Models\TicketNotepadEntry;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+/** @mixin TicketNotepadEntry */
+class TicketNotepadEntryResource extends JsonResource
+{
+    /** @return array<string, mixed> */
+    public function toArray(Request $request): array
+    {
+        return [
+            'id' => $this->id,
+            'ticket_id' => $this->ticket_id,
+            'entry_type' => $this->entry_type,
+            'content' => $this->content,
+            'file_url' => $this->file_url,
+            'file_name' => $this->file_name,
+            'language' => $this->language,
+            'order_index' => $this->order_index,
+            'created_by' => $this->created_by,
+            'created_at' => $this->created_at->toISOString(),
+            'updated_at' => $this->updated_at->toISOString(),
+        ];
+    }
+}
