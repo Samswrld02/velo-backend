@@ -3,12 +3,15 @@
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\ContactController;
 use App\Http\Controllers\Api\V1\NotificationController;
+use App\Http\Controllers\Api\V1\TicketAssigneeController;
 use App\Http\Controllers\Api\V1\InboxController;
 use App\Http\Controllers\Api\V1\InboxUserController;
 use App\Http\Controllers\Api\V1\OrganizationController;
 use App\Http\Controllers\Api\V1\ProfileController;
 use App\Http\Controllers\Api\V1\TicketController;
 use App\Http\Controllers\Api\V1\TicketMessageController;
+use App\Http\Controllers\Api\V1\TicketNotepadController;
+use App\Http\Controllers\Api\V1\TicketTagController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->name('api.v1.')->group(function () {
@@ -34,6 +37,22 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::get('tickets/{ticket}/messages', [TicketMessageController::class, 'index'])->name('tickets.messages.index');
             Route::post('tickets/{ticket}/messages', [TicketMessageController::class, 'store'])->name('tickets.messages.store');
             Route::post('tickets/{ticket}/reply', [TicketMessageController::class, 'reply'])->name('tickets.reply');
+
+            // Ticket Assignees (BE-11)
+            Route::get('tickets/{ticket}/assignees', [TicketAssigneeController::class, 'index'])->name('tickets.assignees.index');
+            Route::post('tickets/{ticket}/assignees', [TicketAssigneeController::class, 'store'])->name('tickets.assignees.store');
+            Route::delete('tickets/{ticket}/assignees/{assignee}', [TicketAssigneeController::class, 'destroy'])->name('tickets.assignees.destroy');
+
+            // Tags — org-scoped definitions (BE-11)
+            Route::apiResource('tags', TicketTagController::class);
+
+            // Ticket Notepad (BE-11)
+            Route::get('tickets/{ticket}/notepad', [TicketNotepadController::class, 'index'])->name('tickets.notepad.index');
+            Route::post('tickets/{ticket}/notepad', [TicketNotepadController::class, 'store'])->name('tickets.notepad.store');
+            Route::patch('tickets/{ticket}/notepad/reorder', [TicketNotepadController::class, 'reorder'])->name('tickets.notepad.reorder');
+            Route::patch('tickets/{ticket}/notepad/{entry}', [TicketNotepadController::class, 'update'])->name('tickets.notepad.update');
+            Route::delete('tickets/{ticket}/notepad/{entry}', [TicketNotepadController::class, 'destroy'])->name('tickets.notepad.destroy');
+
             // Contacts (BE-08)
             Route::apiResource('contacts', ContactController::class);
             // Inboxes (BE-09)
