@@ -2,25 +2,24 @@
 
 namespace App\Events;
 
-use App\Models\Ticket;
 use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
 use Illuminate\Foundation\Events\Dispatchable;
-use Illuminate\Queue\SerializesModels;
 
 class TicketUpdated implements ShouldBroadcast
 {
-    use Dispatchable, SerializesModels;
+    use Dispatchable;
 
     public function __construct(
-        public readonly Ticket $ticket,
+        public readonly string $ticketId,
+        public readonly string $organizationId,
         public readonly string $action,
     ) {}
 
     /** @return array<int, PrivateChannel> */
     public function broadcastOn(): array
     {
-        return [new PrivateChannel("org.{$this->ticket->organization_id}")];
+        return [new PrivateChannel("org.{$this->organizationId}")];
     }
 
     public function broadcastAs(): string
@@ -32,7 +31,7 @@ class TicketUpdated implements ShouldBroadcast
     public function broadcastWith(): array
     {
         return [
-            'id' => $this->ticket->id,
+            'id' => $this->ticketId,
             'action' => $this->action,
         ];
     }

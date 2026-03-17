@@ -33,7 +33,7 @@ class UpdateTicketRequest extends FormRequest
             'tags.*' => ['string', 'max:50'],
             'custom_fields' => ['sometimes', 'nullable', 'array'],
             'due_at' => ['sometimes', 'nullable', 'date'],
-            'assignee_id' => ['sometimes', 'nullable', 'uuid', Rule::exists('users', 'id')],
+            // assignee_id is managed via TicketAssigneeController (BE-11), not through ticket update
         ];
     }
 }

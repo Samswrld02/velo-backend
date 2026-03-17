@@ -77,7 +77,7 @@ test('store creates ticket and returns 201 with correct JSON shape', function ()
         ->assertJsonPath('organization_id', $this->org->id)
         ->assertJsonPath('created_by', $this->user->id);
 
-    Event::assertDispatched(TicketUpdated::class, fn ($e) => $e->action === 'created');
+    Event::assertDispatched(TicketUpdated::class, fn (TicketUpdated $e) => $e->action === 'created');
 });
 
 test('store inherits priority from contact when not provided', function () {
@@ -151,9 +151,7 @@ test('show returns ticket with loaded relations', function () {
         ->assertJsonPath('id', $ticket->id);
 });
 
-test('show returns 403 for ticket in another organization', function () {
-    // SubstituteBindings runs before org middleware, so the ticket IS resolved
-    // but the policy rejects access because the user has no inbox membership
+test('show returns 404 for ticket in another organization', function () {
     $otherOrg = Organization::factory()->create();
     $otherInbox = Inbox::factory()->create(['organization_id' => $otherOrg->id]);
     $otherContact = Contact::factory()->create(['organization_id' => $otherOrg->id]);
@@ -165,7 +163,7 @@ test('show returns 403 for ticket in another organization', function () {
 
     $this->actingAs($this->user)
         ->getJson("/api/v1/tickets/{$otherTicket->id}", ['X-Organization-Id' => $this->org->id])
-        ->assertForbidden();
+        ->assertNotFound();
 });
 
 test('update changes status and sets resolved_at timestamp', function () {
@@ -190,7 +188,7 @@ test('update changes status and sets resolved_at timestamp', function () {
     expect($ticket->resolved_at)->not->toBeNull();
     expect($ticket->closed_at)->toBeNull();
 
-    Event::assertDispatched(TicketUpdated::class, fn ($e) => $e->action === 'updated');
+    Event::assertDispatched(TicketUpdated::class, fn (TicketUpdated $e) => $e->action === 'updated');
 });
 
 test('update to closed sets closed_at timestamp', function () {
@@ -290,7 +288,7 @@ test('destroy deletes ticket and returns 204', function () {
 
     expect(Ticket::find($ticket->id))->toBeNull();
 
-    Event::assertDispatched(TicketUpdated::class, fn ($e) => $e->action === 'deleted');
+    Event::assertDispatched(TicketUpdated::class, fn (TicketUpdated $e) => $e->action === 'deleted');
 });
 
 test('store returns 422 for missing required fields', function () {

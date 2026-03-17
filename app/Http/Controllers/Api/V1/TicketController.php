@@ -14,7 +14,10 @@ use App\Http\Resources\TicketCollection;
 use App\Http\Resources\TicketResource;
 use App\Models\ActivityLog;
 use App\Models\Contact;
+use App\Models\Inbox;
 use App\Models\Ticket;
+use App\Models\TicketAssignee;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -25,6 +28,10 @@ class TicketController extends Controller
 {
     public function index(Request $request): TicketCollection
     {
+        $this->authorize('viewAny', Ticket::class);
+
+        $perPage = min($request->integer('per_page', 25), 100);
+
         $tickets = QueryBuilder::for(Ticket::class)
             ->allowedFilters(
                 AllowedFilter::exact('inbox_id'),
@@ -57,7 +64,7 @@ class TicketController extends Controller
             ->defaultSort('-created_at')
             ->with(['requester', 'assignees', 'inbox'])
             ->withCount('messages')
-            ->paginate($request->integer('per_page', 25))
+            ->paginate($perPage)
             ->withQueryString();
 
         return new TicketCollection($tickets);
@@ -65,6 +72,7 @@ class TicketController extends Controller
 
     public function show(Ticket $ticket): TicketResource
     {
+        $this->ensureOrganizationScope($ticket);
         $this->authorize('view', $ticket);
 
         $ticket->load(['requester', 'assignees', 'inbox'])->loadCount('messages');
@@ -82,7 +90,12 @@ class TicketController extends Controller
 
         if (empty($validated['priority'])) {
             $contact = Contact::find($validated['requester_id']);
-            $validated['priority'] = $contact?->priority ?? TicketPriority::Normal->value;
+            $contactPriority = $contact?->priority;
+            // Contact.priority is a string; ensure we always pass a string scalar
+            if ($contactPriority instanceof TicketPriority) {
+                $contactPriority = $contactPriority->value;
+            }
+            $validated['priority'] = $contactPriority ?? TicketPriority::Normal->value;
         }
 
         $ticket = Ticket::create(array_merge($validated, [
@@ -92,6 +105,15 @@ class TicketController extends Controller
             'type' => $validated['type'] ?? TicketType::Incident->value,
             'channel' => $validated['channel'] ?? TicketChannel::Portal->value,
         ]));
+
+        // Auto-assign: if inbox has default_assignee_id, add them as assignee
+        $inbox = Inbox::find($validated['inbox_id']);
+        if ($inbox?->default_assignee_id) {
+            TicketAssignee::firstOrCreate([
+                'ticket_id' => $ticket->id,
+                'user_id' => $inbox->default_assignee_id,
+            ]);
+        }
 
         ActivityLog::create([
             'organization_id' => $organizationId,
@@ -104,7 +126,7 @@ class TicketController extends Controller
             'details' => [],
         ]);
 
-        TicketUpdated::dispatch($ticket, 'created');
+        TicketUpdated::dispatch($ticket->id, $ticket->organization_id, 'created');
 
         $ticket->load(['requester', 'assignees', 'inbox']);
 
@@ -115,6 +137,7 @@ class TicketController extends Controller
 
     public function update(UpdateTicketRequest $request, Ticket $ticket): TicketResource
     {
+        $this->ensureOrganizationScope($ticket);
         $this->authorize('update', $ticket);
 
         $validated = $request->validated();
@@ -142,7 +165,7 @@ class TicketController extends Controller
             ]));
         }
 
-        TicketUpdated::dispatch($ticket, 'updated');
+        TicketUpdated::dispatch($ticket->id, $ticket->organization_id, 'updated');
 
         $ticket->load(['requester', 'assignees', 'inbox'])->loadCount('messages');
 
@@ -151,13 +174,31 @@ class TicketController extends Controller
 
     public function destroy(Ticket $ticket): Response
     {
+        $this->ensureOrganizationScope($ticket);
         $this->authorize('delete', $ticket);
 
-        TicketUpdated::dispatch($ticket, 'deleted');
+        // Capture identifiers before deletion — event uses scalar IDs, not the model
+        $ticketId = $ticket->id;
+        $organizationId = $ticket->organization_id;
 
         $ticket->delete();
 
+        TicketUpdated::dispatch($ticketId, $organizationId, 'deleted');
+
         return response()->noContent();
+    }
+
+    /**
+     * Ensure the ticket belongs to the current organization.
+     * SubstituteBindings runs before the org middleware, so the BelongsToOrganization
+     * global scope is not active during route model binding. This explicit check
+     * prevents cross-org ticket existence leaks (returns 404 instead of 403).
+     */
+    private function ensureOrganizationScope(Ticket $ticket): void
+    {
+        if ($ticket->organization_id !== app('current_organization_id')) {
+            throw new ModelNotFoundException;
+        }
     }
 
     /** @return array<string, mixed> */
