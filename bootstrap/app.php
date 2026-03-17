@@ -1,5 +1,7 @@
 <?php
 
+use App\Http\Middleware\RequireAdmin;
+use App\Http\Middleware\SetCurrentOrganization;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -18,13 +20,10 @@ return Application::configure(basePath: dirname(__DIR__))
             EnsureFrontendRequestsAreStateful::class,
         ]);
 
-        // Middleware aliases for org-scoping and admin access.
-        // Actual classes are created in BE-05 (SetCurrentOrganization, RequireAdmin).
-        // Uncomment these aliases once BE-05 is implemented:
-        // $middleware->alias([
-        //     'org' => \App\Http\Middleware\SetCurrentOrganization::class,
-        //     'admin' => \App\Http\Middleware\RequireAdmin::class,
-        // ]);
+        $middleware->alias([
+            'org' => SetCurrentOrganization::class,
+            'admin' => RequireAdmin::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         //

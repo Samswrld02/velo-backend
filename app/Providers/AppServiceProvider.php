@@ -2,11 +2,22 @@
 
 namespace App\Providers;
 
+use App\Models\Contact;
+use App\Models\Inbox;
+use App\Models\Notification;
+use App\Models\Organization;
 use App\Models\Ticket;
+use App\Models\User;
 use App\Observers\TicketNumberObserver;
+use App\Policies\ContactPolicy;
+use App\Policies\InboxPolicy;
+use App\Policies\NotificationPolicy;
+use App\Policies\OrganizationPolicy;
+use App\Policies\TicketPolicy;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
@@ -32,5 +43,15 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('api', function (Request $request) {
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
+
+        Gate::before(function (User $user, string $ability): ?bool {
+            return $user->isAdmin() ? true : null;
+        });
+
+        Gate::policy(Ticket::class, TicketPolicy::class);
+        Gate::policy(Contact::class, ContactPolicy::class);
+        Gate::policy(Inbox::class, InboxPolicy::class);
+        Gate::policy(Organization::class, OrganizationPolicy::class);
+        Gate::policy(Notification::class, NotificationPolicy::class);
     }
 }
