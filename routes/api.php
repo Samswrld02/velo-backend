@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\ContactController;
 use App\Http\Controllers\Api\V1\TicketController;
 use Illuminate\Support\Facades\Route;
 
@@ -24,6 +25,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             // Tickets (BE-06, BE-07, BE-11)
             Route::apiResource('tickets', TicketController::class);
             // Contacts (BE-08)
+            Route::apiResource('contacts', ContactController::class);
             // Inboxes (BE-09)
             // Notifications (BE-10)
             // Profiles & Organizations (BE-12)

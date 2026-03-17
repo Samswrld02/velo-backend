@@ -19,8 +19,16 @@ class ContactResource extends JsonResource
             'phone' => $this->phone,
             'company_name' => $this->company_name,
             'function_title' => $this->function_title,
-            'is_flagged' => $this->is_flagged,
+            'locale' => $this->locale,
+            'external_ref' => $this->external_ref,
             'priority' => $this->priority,
+            'is_flagged' => $this->is_flagged,
+            'trello_board_id' => $this->trello_board_id,
+            'trello_board_name' => $this->trello_board_name,
+            'trello_board_url' => $this->trello_board_url,
+            'organization_id' => $this->organization_id,
+            'created_at' => $this->created_at->toISOString(),
+            'updated_at' => $this->updated_at->toISOString(),
         ];
     }
 }
