@@ -2,6 +2,8 @@
 
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\ContactController;
+use App\Http\Controllers\Api\V1\InboxController;
+use App\Http\Controllers\Api\V1\InboxUserController;
 use App\Http\Controllers\Api\V1\OrganizationController;
 use App\Http\Controllers\Api\V1\ProfileController;
 use App\Http\Controllers\Api\V1\TicketController;
@@ -34,6 +36,11 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             // Contacts (BE-08)
             Route::apiResource('contacts', ContactController::class);
             // Inboxes (BE-09)
+            Route::apiResource('inboxes', InboxController::class);
+            Route::post('inboxes/{inbox}/sync-gmail', [InboxController::class, 'syncGmail'])->name('inboxes.sync-gmail');
+            Route::get('inboxes/{inbox}/users', [InboxUserController::class, 'index'])->name('inboxes.users.index');
+            Route::post('inboxes/{inbox}/users', [InboxUserController::class, 'store'])->name('inboxes.users.store');
+            Route::delete('inboxes/{inbox}/users/{user}', [InboxUserController::class, 'destroy'])->name('inboxes.users.destroy');
             // Notifications (BE-10)
             // Profiles & Organizations (BE-12)
             Route::patch('/organizations/{organization}', [OrganizationController::class, 'update'])->name('organizations.update');
