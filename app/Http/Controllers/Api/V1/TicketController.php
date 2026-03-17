@@ -251,6 +251,25 @@ class TicketController extends Controller
             ];
         }
 
+        if (array_key_exists('tags', $validated)) {
+            $oldTags = $ticket->tags ?? [];
+            $newTags = $validated['tags'] ?? [];
+
+            foreach (array_diff($newTags, $oldTags) as $tagName) {
+                $changes[] = [
+                    'event_type' => 'tag_added',
+                    'details' => ['tag_name' => $tagName],
+                ];
+            }
+
+            foreach (array_diff($oldTags, $newTags) as $tagName) {
+                $changes[] = [
+                    'event_type' => 'tag_removed',
+                    'details' => ['tag_name' => $tagName],
+                ];
+            }
+        }
+
         return $changes;
     }
 }
