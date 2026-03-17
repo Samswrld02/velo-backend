@@ -1,18 +1,21 @@
 <?php
 
+use App\Http\Controllers\Api\V1\AuthController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->name('api.v1.')->group(function () {
-    // Public routes (BE-04: AuthController)
-    // POST /login
-    // POST /register
+    // Public auth routes (BE-04)
+    Route::post('/login', [AuthController::class, 'login'])->name('auth.login');
+    Route::post('/register', [AuthController::class, 'register'])->name('auth.register');
 
     // Public webhook — no Sanctum auth (BE-17: PostmarkInboundController)
     // POST /webhooks/postmark/inbound
 
     // Authenticated routes
     Route::middleware('auth:sanctum')->group(function () {
-        // GET /me, POST /logout (BE-04)
+        Route::get('/me', [AuthController::class, 'me'])->name('auth.me');
+        Route::post('/logout', [AuthController::class, 'logout'])->name('auth.logout');
+
         // GET /organizations (BE-12)
 
         // Org-scoped routes (BE-05: SetCurrentOrganization middleware)
