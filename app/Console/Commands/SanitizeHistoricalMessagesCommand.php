@@ -57,6 +57,12 @@ class SanitizeHistoricalMessagesCommand extends Command
                     $processed++;
 
                     try {
+                        if ($message->body === null) {
+                            $bar->advance();
+
+                            continue;
+                        }
+
                         $sanitized = $sanitizer->sanitize($message->body);
 
                         if ($sanitized !== $message->body) {
