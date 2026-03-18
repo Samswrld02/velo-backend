@@ -13,6 +13,7 @@ use App\Models\TicketMessage;
 use App\Models\User;
 use App\Services\GmailService;
 use App\Services\PostmarkService;
+use App\Services\TemplateVariableService;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 
@@ -50,6 +51,7 @@ function runJob(TicketMessage $message, string $organizationId): void
     (new SendTicketReplyJob($message->id, $organizationId))->handle(
         app(GmailService::class),
         app(PostmarkService::class),
+        app(TemplateVariableService::class),
     );
 }
 
@@ -146,6 +148,7 @@ it('returns early when message does not exist', function (): void {
     (new SendTicketReplyJob('non-existent-id', $this->organization->id))->handle(
         app(GmailService::class),
         app(PostmarkService::class),
+        app(TemplateVariableService::class),
     );
 
     Http::assertNothingSent();
@@ -210,6 +213,7 @@ it('throws when Postmark returns non-200', function (): void {
     (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
         app(GmailService::class),
         $postmarkService,
+        app(TemplateVariableService::class),
     );
 })->throws(RuntimeException::class, 'Postmark verzending mislukt');
 
@@ -234,6 +238,7 @@ it('throws when Gmail send returns non-200', function (): void {
     (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
         $gmailService,
         app(PostmarkService::class),
+        app(TemplateVariableService::class),
     );
 })->throws(RuntimeException::class, 'Gmail verzending mislukt');
 

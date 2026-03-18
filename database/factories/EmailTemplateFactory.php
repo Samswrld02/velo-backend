@@ -22,10 +22,10 @@ class EmailTemplateFactory extends Factory
             'body_html' => '<p>'.fake()->paragraph().'</p>',
             'organization_id' => Organization::factory(),
             'available_variables' => [
-                '{ticket_number}',
-                '{subject}',
-                '{requester_name}',
-                '{organization_name}',
+                'ticket_number',
+                'subject',
+                'requester_name',
+                'organization_name',
             ],
         ];
     }

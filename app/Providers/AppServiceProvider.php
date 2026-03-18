@@ -7,6 +7,7 @@ use App\Models\CrmActivity;
 use App\Models\CrmDeal;
 use App\Models\CrmPipeline;
 use App\Models\EmailBlockPattern;
+use App\Models\EmailTemplate;
 use App\Models\Inbox;
 use App\Models\Notification;
 use App\Models\Organization;
@@ -19,6 +20,7 @@ use App\Policies\CrmActivityPolicy;
 use App\Policies\CrmDealPolicy;
 use App\Policies\CrmPipelinePolicy;
 use App\Policies\EmailBlockPatternPolicy;
+use App\Policies\EmailTemplatePolicy;
 use App\Policies\InboxPolicy;
 use App\Policies\NotificationPolicy;
 use App\Policies\OrganizationPolicy;
@@ -68,5 +70,6 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(CrmDeal::class, CrmDealPolicy::class);
         Gate::policy(CrmActivity::class, CrmActivityPolicy::class);
         Gate::policy(EmailBlockPattern::class, EmailBlockPatternPolicy::class);
+        Gate::policy(EmailTemplate::class, EmailTemplatePolicy::class);
     }
 }
