@@ -7,6 +7,7 @@ use App\Http\Requests\EmailTemplate\StoreEmailTemplateRequest;
 use App\Http\Requests\EmailTemplate\UpdateEmailTemplateRequest;
 use App\Http\Resources\EmailTemplateResource;
 use App\Models\EmailTemplate;
+use App\Models\Organization;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
@@ -63,6 +64,9 @@ class EmailTemplateController extends Controller
     {
         $this->ensureOrganizationScope($emailTemplate);
         $this->authorize('delete', $emailTemplate);
+
+        Organization::where('default_email_template_id', $emailTemplate->id)
+            ->update(['default_email_template_id' => null]);
 
         $emailTemplate->delete();
 
