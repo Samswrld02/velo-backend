@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Events\CronLogCreated;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -10,7 +11,18 @@ class CronExecutionLog extends Model
 {
     use HasUuids;
 
+    protected $table = 'cron_execution_log';
+
     public $timestamps = false;
+
+    protected static function boot(): void
+    {
+        parent::boot();
+
+        static::created(function (self $log): void {
+            CronLogCreated::dispatch($log->id, $log->job_id);
+        });
+    }
 
     /**
      * @var list<string>
