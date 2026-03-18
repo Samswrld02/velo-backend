@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\V1\InboxController;
 use App\Http\Controllers\Api\V1\InboxUserController;
 use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\OrganizationController;
+use App\Http\Controllers\Api\V1\PostmarkInboundController;
 use App\Http\Controllers\Api\V1\ProfileController;
 use App\Http\Controllers\Api\V1\TicketAssigneeController;
 use App\Http\Controllers\Api\V1\TicketController;
@@ -20,8 +21,9 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
     Route::post('/login', [AuthController::class, 'login'])->name('auth.login');
     Route::post('/register', [AuthController::class, 'register'])->name('auth.register');
 
-    // Public webhook — no Sanctum auth (BE-17: PostmarkInboundController)
-    // POST /webhooks/postmark/inbound
+    // Public webhook — no Sanctum auth (BE-17)
+    Route::post('/webhooks/postmark/inbound', [PostmarkInboundController::class, 'handle'])
+        ->name('webhooks.postmark.inbound');
 
     // Authenticated routes
     Route::middleware('auth:sanctum')->group(function () {

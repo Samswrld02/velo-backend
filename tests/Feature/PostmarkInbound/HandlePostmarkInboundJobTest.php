@@ -1,0 +1,728 @@
+<?php
+
+use App\Enums\MessageAuthorType;
+use App\Enums\MessageVisibility;
+use App\Enums\TicketPriority;
+use App\Enums\TicketStatus;
+use App\Events\MessageCreated;
+use App\Events\NotificationCreated;
+use App\Events\TicketUpdated;
+use App\Jobs\ExecuteAutomationRulesJob;
+use App\Jobs\HandlePostmarkInboundJob;
+use App\Jobs\SendDiscordLogJob;
+use App\Models\Contact;
+use App\Models\EmailBlockPattern;
+use App\Models\Inbox;
+use App\Models\Notification;
+use App\Models\Organization;
+use App\Models\Ticket;
+use App\Models\TicketMessage;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Queue;
+
+/**
+ * Build a fake Postmark inbound email payload.
+ *
+ * @param  array<string, mixed>  $overrides
+ * @return array<string, mixed>
+ */
+function fakePostmarkPayload(array $overrides = []): array
+{
+    return array_replace_recursive([
+        'From' => '"Jan de Vries" <jan@example.com>',
+        'FromName' => 'Jan de Vries',
+        'To' => 'support@inbox.example.com',
+        'OriginalRecipient' => 'support@inbox.example.com',
+        'Subject' => 'Hulp nodig met mijn bestelling',
+        'HtmlBody' => '<p>Ik heb een probleem.</p>',
+        'TextBody' => 'Ik heb een probleem.',
+        'MessageID' => fake()->uuid().'@mail.example.com',
+        'Date' => now()->toRfc2822String(),
+        'Headers' => [],
+        'Attachments' => [],
+    ], $overrides);
+}
+
+function createPostmarkInbox(?Organization $org = null): Inbox
+{
+    $org = $org ?? Organization::factory()->create();
+
+    return Inbox::factory()->create([
+        'organization_id' => $org->id,
+        'email_address' => 'support@inbox.example.com',
+        'connection_type' => 'dns',
+        'is_active' => true,
+    ]);
+}
+
+beforeEach(function () {
+    Queue::fake([ExecuteAutomationRulesJob::class, SendDiscordLogJob::class]);
+    Event::fake([TicketUpdated::class, MessageCreated::class, NotificationCreated::class]);
+});
+
+// --- New Ticket Creation ---
+
+test('creates ticket with correct fields for new inbound email', function () {
+    $inbox = createPostmarkInbox();
+    $payload = fakePostmarkPayload();
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    $ticket = Ticket::withoutGlobalScopes()->first();
+    expect($ticket)->not->toBeNull();
+    expect($ticket->status->value)->toBe('new');
+    expect($ticket->channel->value)->toBe('email');
+    expect($ticket->type->value)->toBe('question');
+    expect($ticket->inbox_id)->toBe($inbox->id);
+    expect($ticket->organization_id)->toBe($inbox->organization_id);
+    expect($ticket->subject)->toBe('Hulp nodig met mijn bestelling');
+});
+
+test('creates initial ticket message with correct fields', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload(['MessageID' => 'test-msg-123@mail.example.com']);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    $message = TicketMessage::where('gmail_message_id', 'test-msg-123@mail.example.com')->first();
+    expect($message)->not->toBeNull();
+    expect($message->author_type)->toBe(MessageAuthorType::Contact);
+    expect($message->visibility)->toBe(MessageVisibility::Public);
+    expect($message->via)->toBe('email');
+    expect($message->body)->toContain('Ik heb een probleem.');
+});
+
+test('creates new_ticket notification for new ticket', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload();
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    expect(Notification::count())->toBe(1);
+    $notification = Notification::first();
+    expect($notification->type)->toBe('new_ticket');
+    expect($notification->customer_name)->toBe('Jan de Vries');
+});
+
+test('dispatches TicketUpdated event with created action', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload();
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    Event::assertDispatched(TicketUpdated::class, function ($event) {
+        return $event->action === 'created';
+    });
+});
+
+test('dispatches MessageCreated event for new ticket', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload();
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    Event::assertDispatched(MessageCreated::class);
+});
+
+test('dispatches ExecuteAutomationRulesJob with ticket_created', function () {
+    $inbox = createPostmarkInbox();
+    $payload = fakePostmarkPayload();
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    Queue::assertPushed(ExecuteAutomationRulesJob::class, function ($job) use ($inbox) {
+        return $job->inboxId === $inbox->id && $job->eventType === 'ticket_created';
+    });
+});
+
+test('dispatches SendDiscordLogJob when discord_log_webhook_url is set', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+
+    Inbox::withoutGlobalScopes()->where('id', $inbox->id)->update([
+        'discord_log_webhook_url' => 'https://discord.com/api/webhooks/123/abc',
+    ]);
+
+    $payload = fakePostmarkPayload();
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    Queue::assertPushed(SendDiscordLogJob::class, function ($job) use ($inbox) {
+        return $job->inboxId === $inbox->id && $job->eventType === 'ticket_created';
+    });
+});
+
+test('does NOT dispatch SendDiscordLogJob when no webhook', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload();
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    Queue::assertNotPushed(SendDiscordLogJob::class);
+});
+
+// --- Subject Handling ---
+
+test('strips Re: prefix from new ticket subject', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload(['Subject' => 'Re: Hulp nodig']);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    $ticket = Ticket::withoutGlobalScopes()->first();
+    expect($ticket->subject)->toBe('Hulp nodig');
+});
+
+test('strips Fwd: prefix from new ticket subject', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload(['Subject' => 'Fwd: Doorgestuurd bericht']);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    $ticket = Ticket::withoutGlobalScopes()->first();
+    expect($ticket->subject)->toBe('Doorgestuurd bericht');
+});
+
+test('strips FW: prefix from new ticket subject', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload(['Subject' => 'FW: Doorgestuurd bericht']);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    $ticket = Ticket::withoutGlobalScopes()->first();
+    expect($ticket->subject)->toBe('Doorgestuurd bericht');
+});
+
+test('defaults to (geen onderwerp) when subject is empty', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload(['Subject' => '']);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    $ticket = Ticket::withoutGlobalScopes()->first();
+    expect($ticket->subject)->toBe('(geen onderwerp)');
+});
+
+// --- Ticket Threading ---
+
+test('threads reply into existing ticket via [Ticket #XXXX] in subject', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "Re: [Ticket #{$ticket->ticket_number}] Hulp nodig",
+        'From' => 'jan@example.com',
+        'FromName' => 'Jan de Vries',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+    expect(TicketMessage::where('ticket_id', $ticket->id)->count())->toBe(1);
+});
+
+test('handles Fwd: Re: [Ticket #XXXX] subject pattern', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "Fwd: Re: [Ticket #{$ticket->ticket_number}] Oorspronkelijk onderwerp",
+        'From' => 'jan@example.com',
+        'FromName' => 'Jan de Vries',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+    expect(TicketMessage::where('ticket_id', $ticket->id)->count())->toBe(1);
+});
+
+test('creates new ticket when [Ticket #XXXX] references nonexistent ticket', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload([
+        'Subject' => 'Re: [Ticket #99999] Verwijderd ticket',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+});
+
+test('dispatches message_added automation for reply to existing ticket', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "[Ticket #{$ticket->ticket_number}] Follow up",
+        'From' => 'jan@example.com',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    Queue::assertPushed(ExecuteAutomationRulesJob::class, function ($job) {
+        return $job->eventType === 'message_added';
+    });
+});
+
+test('dispatches TicketUpdated with updated action for reply', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "[Ticket #{$ticket->ticket_number}] Follow up",
+        'From' => 'jan@example.com',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    Event::assertDispatched(TicketUpdated::class, function ($event) {
+        return $event->action === 'updated';
+    });
+});
+
+// --- Ticket Reopening ---
+
+test('reopens closed ticket on reply', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+        'status' => TicketStatus::Closed,
+        'closed_at' => now(),
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "Re: [Ticket #{$ticket->ticket_number}] Gesloten ticket",
+        'From' => 'jan@example.com',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    $ticket->refresh();
+    expect($ticket->status)->toBe(TicketStatus::New);
+    expect($ticket->closed_at)->toBeNull();
+});
+
+// --- Contact Handling ---
+
+test('creates new contact for unknown sender', function () {
+    $org = Organization::factory()->create();
+    createPostmarkInbox($org);
+
+    $payload = fakePostmarkPayload([
+        'From' => '"Nieuw Persoon" <nieuw@example.com>',
+        'FromName' => 'Nieuw Persoon',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    expect(Contact::withoutGlobalScopes()
+        ->where('email', 'nieuw@example.com')
+        ->where('organization_id', $org->id)
+        ->exists()
+    )->toBeTrue();
+});
+
+test('reuses existing contact for known sender', function () {
+    $org = Organization::factory()->create();
+    createPostmarkInbox($org);
+
+    Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'From' => 'jan@example.com',
+        'FromName' => 'Jan',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    expect(Contact::withoutGlobalScopes()->where('email', 'jan@example.com')->count())->toBe(1);
+});
+
+test('inherits contact priority for new tickets', function () {
+    $org = Organization::factory()->create();
+    createPostmarkInbox($org);
+
+    Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+        'priority' => 'high',
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'From' => 'jan@example.com',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    $ticket = Ticket::withoutGlobalScopes()->first();
+    expect($ticket->priority)->toBe(TicketPriority::High);
+});
+
+// --- Skip Conditions ---
+
+test('skips email from flagged contact', function () {
+    $org = Organization::factory()->create();
+    createPostmarkInbox($org);
+
+    Contact::factory()->flagged()->create([
+        'organization_id' => $org->id,
+        'email' => 'flagged@example.com',
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'From' => 'flagged@example.com',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
+    expect(TicketMessage::count())->toBe(0);
+});
+
+test('skips email when inbox not found', function () {
+    $payload = fakePostmarkPayload([
+        'OriginalRecipient' => 'unknown@nonexistent.com',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('skips email when inbox is inactive', function () {
+    $org = Organization::factory()->create();
+    Inbox::factory()->create([
+        'organization_id' => $org->id,
+        'email_address' => 'support@inbox.example.com',
+        'connection_type' => 'dns',
+        'is_active' => false,
+    ]);
+
+    $payload = fakePostmarkPayload();
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('skips email with invalid From address', function () {
+    createPostmarkInbox();
+
+    $payload = fakePostmarkPayload(['From' => 'not-an-email']);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('skips duplicate email by MessageID', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+    ]);
+
+    TicketMessage::create([
+        'ticket_id' => $ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $contact->id,
+        'body' => '<p>Original</p>',
+        'via' => 'email',
+        'visibility' => MessageVisibility::Public,
+        'gmail_message_id' => 'duplicate-msg-id@mail.example.com',
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'From' => 'jan@example.com',
+        'MessageID' => 'duplicate-msg-id@mail.example.com',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    expect(TicketMessage::where('gmail_message_id', 'duplicate-msg-id@mail.example.com')->count())->toBe(1);
+});
+
+// --- Block Patterns ---
+
+test('skips email when contains block pattern matches', function () {
+    $org = Organization::factory()->create();
+    createPostmarkInbox($org);
+
+    EmailBlockPattern::create([
+        'organization_id' => $org->id,
+        'pattern' => 'spam-keyword',
+        'match_type' => 'contains',
+        'is_active' => true,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => 'This has spam-keyword in it',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('skips email when starts_with block pattern matches', function () {
+    $org = Organization::factory()->create();
+    createPostmarkInbox($org);
+
+    EmailBlockPattern::create([
+        'organization_id' => $org->id,
+        'pattern' => 'jan@example.com',
+        'match_type' => 'starts_with',
+        'is_active' => true,
+    ]);
+
+    $payload = fakePostmarkPayload();
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('skips email when exact block pattern matches', function () {
+    $org = Organization::factory()->create();
+    createPostmarkInbox($org);
+
+    $textToCheck = "jan@example.com\nhulp nodig met mijn bestelling\nik heb een probleem.";
+
+    EmailBlockPattern::create([
+        'organization_id' => $org->id,
+        'pattern' => $textToCheck,
+        'match_type' => 'exact',
+        'is_active' => true,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'HtmlBody' => null,
+        'TextBody' => null,
+    ]);
+
+    // Exact match requires full text to match — use a simpler payload
+    $payload['From'] = 'jan@example.com';
+    $payload['Subject'] = 'Hulp nodig met mijn bestelling';
+    $payload['HtmlBody'] = '<p>Ik heb een probleem.</p>';
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    // Exact match on lowercased fromEmail\nsubject\nstrip_tags(body)
+    // The isBlocked builds: "jan@example.com\nhulp nodig met mijn bestelling\nik heb een probleem."
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('skips email when regex block pattern matches', function () {
+    $org = Organization::factory()->create();
+    createPostmarkInbox($org);
+
+    EmailBlockPattern::create([
+        'organization_id' => $org->id,
+        'pattern' => 'no-?reply@',
+        'match_type' => 'regex',
+        'is_active' => true,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'From' => 'noreply@example.com',
+        'FromName' => 'No Reply',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('does not skip when block pattern is inactive', function () {
+    $org = Organization::factory()->create();
+    createPostmarkInbox($org);
+
+    EmailBlockPattern::create([
+        'organization_id' => $org->id,
+        'pattern' => 'spam-keyword',
+        'match_type' => 'contains',
+        'is_active' => false,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => 'This has spam-keyword in it',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+});
+
+// --- Body Handling ---
+
+test('prefers HtmlBody over TextBody', function () {
+    createPostmarkInbox();
+
+    $payload = fakePostmarkPayload([
+        'HtmlBody' => '<p>HTML content</p>',
+        'TextBody' => 'Plain text content',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    $message = TicketMessage::first();
+    expect($message->body)->toBe('<p>HTML content</p>');
+});
+
+test('falls back to TextBody when no HtmlBody', function () {
+    createPostmarkInbox();
+
+    $payload = fakePostmarkPayload([
+        'HtmlBody' => null,
+        'TextBody' => "Line one\nLine two",
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    $message = TicketMessage::first();
+    expect($message->body)->toContain('Line one');
+    expect($message->body)->toContain('<br />');
+});
+
+test('handles empty body', function () {
+    createPostmarkInbox();
+
+    $payload = fakePostmarkPayload([
+        'HtmlBody' => null,
+        'TextBody' => null,
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    $ticket = Ticket::withoutGlobalScopes()->first();
+    expect($ticket)->not->toBeNull();
+    expect($ticket->description)->toBe('');
+});
+
+// --- OriginalRecipient ---
+
+test('uses OriginalRecipient for inbox lookup', function () {
+    $org = Organization::factory()->create();
+    Inbox::factory()->create([
+        'organization_id' => $org->id,
+        'email_address' => 'real-inbox@example.com',
+        'connection_type' => 'dns',
+        'is_active' => true,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'To' => 'alias@different.com',
+        'OriginalRecipient' => 'real-inbox@example.com',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    $ticket = Ticket::withoutGlobalScopes()->first();
+    expect($ticket)->not->toBeNull();
+    expect($ticket->organization_id)->toBe($org->id);
+});
+
+// --- Cross-Org Isolation ---
+
+test('does not match ticket number from another organization', function () {
+    $org1 = Organization::factory()->create();
+    $org2 = Organization::factory()->create();
+
+    createPostmarkInbox($org1);
+
+    $contact2 = Contact::factory()->create([
+        'organization_id' => $org2->id,
+        'email' => 'other@example.com',
+    ]);
+
+    // Ticket in org2
+    $org2Ticket = Ticket::factory()->create([
+        'inbox_id' => Inbox::factory()->create(['organization_id' => $org2->id])->id,
+        'organization_id' => $org2->id,
+        'requester_id' => $contact2->id,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "Re: [Ticket #{$org2Ticket->ticket_number}] Cross-org test",
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    // Should create a new ticket in org1, not thread into org2's ticket
+    expect(Ticket::withoutGlobalScopes()->where('organization_id', $org1->id)->count())->toBe(1);
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(2);
+});
+
+// --- Email Date ---
+
+test('sets message created_at from email Date', function () {
+    createPostmarkInbox();
+
+    $specificDate = now()->subDays(2)->startOfSecond();
+    $payload = fakePostmarkPayload([
+        'Date' => $specificDate->toRfc2822String(),
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle();
+
+    $message = TicketMessage::first();
+    expect($message->created_at->getTimestamp())->toBe($specificDate->getTimestamp());
+});
