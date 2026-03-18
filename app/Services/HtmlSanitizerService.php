@@ -9,7 +9,7 @@ class HtmlSanitizerService
 {
     private HTMLPurifier $purifier;
 
-    public function __construct()
+    public function __construct(bool $disableCache = false)
     {
         $config = HTMLPurifier_Config::createDefault();
         $config->set('HTML.Allowed',
@@ -25,7 +25,7 @@ class HtmlSanitizerService
         $config->set('URI.AllowedSchemes', ['http' => true, 'https' => true]);
         $config->set('HTML.TargetBlank', true);
 
-        if (app()->environment('testing')) {
+        if ($disableCache) {
             $config->set('Cache.DefinitionImpl', null);
         } else {
             $config->set('Cache.SerializerPath', storage_path('framework/htmlpurifier'));

@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\TicketMessage;
 use App\Services\HtmlSanitizerService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 
 class SanitizeHistoricalMessagesCommand extends Command
@@ -21,7 +22,7 @@ class SanitizeHistoricalMessagesCommand extends Command
         $totalApi = TicketMessage::whereNull('gmail_message_id')->count();
         $totalExternal = TicketMessage::whereNotNull('gmail_message_id')->count();
         $isDryRun = (bool) $this->option('dry-run');
-        $chunkSize = (int) $this->option('chunk');
+        $chunkSize = max(1, (int) $this->option('chunk'));
 
         $this->info('Sanitizing historical ticket messages...');
         $this->newLine();
@@ -52,7 +53,7 @@ class SanitizeHistoricalMessagesCommand extends Command
         $bar->start();
 
         TicketMessage::whereNull('gmail_message_id')
-            ->chunkById($chunkSize, function ($messages) use ($sanitizer, $isDryRun, &$changed, &$processed, &$errors, $bar): void {
+            ->chunkById($chunkSize, function (Collection $messages) use ($sanitizer, $isDryRun, &$changed, &$processed, &$errors, $bar): void {
                 foreach ($messages as $message) {
                     $processed++;
 
