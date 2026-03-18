@@ -25,7 +25,9 @@ class CrmDealController extends Controller
 
         $perPage = min($request->integer('per_page', 25), 100);
 
-        $deals = QueryBuilder::for(CrmDeal::class)
+        $deals = QueryBuilder::for(
+            CrmDeal::where('organization_id', app('current_organization_id'))
+        )
             ->allowedFilters(
                 AllowedFilter::exact('pipeline_id'),
                 AllowedFilter::exact('stage_id'),
@@ -88,8 +90,6 @@ class CrmDealController extends Controller
 
         $deal->update($request->validated());
 
-        $deal->load(['contact', 'owner', 'stage']);
-
         return new CrmDealResource($deal->fresh()->load(['contact', 'owner', 'stage']));
     }
 
@@ -119,8 +119,6 @@ class CrmDealController extends Controller
             'stage_id' => $request->stage_id,
             'stage_changed_at' => now(),
         ]);
-
-        $deal->load(['contact', 'owner', 'stage']);
 
         return new CrmDealResource($deal->fresh()->load(['contact', 'owner', 'stage']));
     }

@@ -19,7 +19,9 @@ class StoreCrmDealRequest extends FormRequest
 
         return [
             'pipeline_id' => ['required', 'uuid', Rule::exists('crm_pipelines', 'id')->where('organization_id', $orgId)],
-            'stage_id' => ['required', 'uuid', 'exists:crm_pipeline_stages,id'],
+            'stage_id' => ['required', 'uuid', Rule::exists('crm_pipeline_stages', 'id')->whereIn('pipeline_id', function ($query) use ($orgId): void {
+                $query->select('id')->from('crm_pipelines')->where('organization_id', $orgId);
+            })],
             'contact_id' => ['nullable', 'uuid', Rule::exists('contacts', 'id')->where('organization_id', $orgId)],
             'owner_id' => ['nullable', 'uuid', 'exists:users,id'],
             'title' => ['required', 'string', 'max:255'],

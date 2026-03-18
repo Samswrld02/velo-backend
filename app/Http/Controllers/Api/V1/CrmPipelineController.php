@@ -28,7 +28,8 @@ class CrmPipelineController extends Controller
     {
         $this->authorize('viewAny', CrmPipeline::class);
 
-        $pipelines = CrmPipeline::with(['stages' => fn ($q) => $q->orderBy('order_index')])
+        $pipelines = CrmPipeline::where('organization_id', app('current_organization_id'))
+            ->with(['stages' => fn ($q) => $q->orderBy('order_index')])
             ->orderBy('name')
             ->get();
 
@@ -88,9 +89,9 @@ class CrmPipelineController extends Controller
 
         $pipeline->update($validated);
 
-        $pipeline->load(['stages' => fn ($q) => $q->orderBy('order_index')]);
-
-        return new CrmPipelineResource($pipeline->fresh());
+        return new CrmPipelineResource(
+            $pipeline->fresh()->load(['stages' => fn ($q) => $q->orderBy('order_index')])
+        );
     }
 
     public function destroy(CrmPipeline $pipeline): Response|JsonResponse
