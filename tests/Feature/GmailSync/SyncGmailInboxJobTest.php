@@ -1,0 +1,774 @@
+<?php
+
+use App\Enums\MessageAuthorType;
+use App\Enums\MessageVisibility;
+use App\Events\MessageCreated;
+use App\Events\NotificationCreated;
+use App\Events\TicketUpdated;
+use App\Jobs\ExecuteAutomationRulesJob;
+use App\Jobs\SendDiscordLogJob;
+use App\Jobs\SyncGmailInboxJob;
+use App\Models\Contact;
+use App\Models\CronExecutionLog;
+use App\Models\CronJob;
+use App\Models\EmailBlockPattern;
+use App\Models\Inbox;
+use App\Models\Notification;
+use App\Models\Organization;
+use App\Models\Ticket;
+use App\Models\TicketMessage;
+use App\Services\GmailService;
+use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+
+/**
+ * Build a fake Gmail API message payload.
+ *
+ * @param  array<string, mixed>  $overrides
+ * @return array<string, mixed>
+ */
+function fakeGmailMessage(array $overrides = []): array
+{
+    $defaults = [
+        'id' => 'msg-'.fake()->unique()->uuid(),
+        'threadId' => 'thread-'.fake()->uuid(),
+        'labelIds' => ['INBOX'],
+        'snippet' => 'Test snippet',
+        'internalDate' => (string) now()->subHour()->getTimestampMs(),
+        'payload' => [
+            'mimeType' => 'text/html',
+            'headers' => [
+                ['name' => 'From', 'value' => 'Jan de Vries <jan@example.com>'],
+                ['name' => 'Subject', 'value' => 'Test onderwerp'],
+                ['name' => 'To', 'value' => 'inbox@test.com'],
+                ['name' => 'Date', 'value' => now()->toRfc2822String()],
+            ],
+            'body' => [
+                'data' => base64_encode('<p>Hello world</p>'),
+            ],
+            'parts' => [],
+        ],
+    ];
+
+    return array_replace_recursive($defaults, $overrides);
+}
+
+/**
+ * Build the fake Gmail API HTTP responses for a set of messages.
+ *
+ * @param  list<array<string, mixed>>  $messages
+ * @return array<string, Response|PromiseInterface>
+ */
+function fakeGmailApiResponses(array $messages): array
+{
+    $messageList = array_map(fn ($m) => ['id' => $m['id'], 'threadId' => $m['threadId']], $messages);
+
+    $responses = [
+        'gmail.googleapis.com/gmail/v1/users/me/messages?*' => Http::response([
+            'messages' => $messageList,
+        ]),
+    ];
+
+    foreach ($messages as $message) {
+        $responses["gmail.googleapis.com/gmail/v1/users/me/messages/{$message['id']}?*"] = Http::response($message);
+    }
+
+    return $responses;
+}
+
+function createGmailInbox(?Organization $org = null): Inbox
+{
+    $org = $org ?? Organization::factory()->create();
+
+    return Inbox::factory()->gmail()->create([
+        'organization_id' => $org->id,
+        'gmail_credentials' => [
+            'access_token' => 'test-access-token',
+            'refresh_token' => 'test-refresh-token',
+            'expires_at' => now()->addHour()->getTimestampMs(),
+            'client_id' => 'test-client-id',
+            'client_secret' => 'test-client-secret',
+            'connected' => true,
+        ],
+    ]);
+}
+
+beforeEach(function () {
+    Queue::fake([ExecuteAutomationRulesJob::class, SendDiscordLogJob::class]);
+    Event::fake([TicketUpdated::class, MessageCreated::class]);
+});
+
+// --- Inbox Selection ---
+
+test('syncs all active Gmail inboxes when inboxId is null', function () {
+    $inbox1 = createGmailInbox();
+    $inbox2 = createGmailInbox();
+
+    $msg1 = fakeGmailMessage(['id' => 'msg-1', 'threadId' => 'thread-1']);
+    $msg2 = fakeGmailMessage(['id' => 'msg-2', 'threadId' => 'thread-2']);
+
+    Http::fake(array_merge(
+        fakeGmailApiResponses([$msg1, $msg2]),
+        ['oauth2.googleapis.com/*' => Http::response(['access_token' => 'new', 'expires_in' => 3600])],
+    ));
+
+    (new SyncGmailInboxJob)->handle(app(GmailService::class));
+
+    // Both inboxes get same 2 messages, but gmail_message_id is globally unique,
+    // so dedup skips the second inbox's copies. 2 tickets total.
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(2);
+
+    // Verify both inboxes had last_synced_at updated
+    expect(Inbox::withoutGlobalScopes()->whereNotNull('last_synced_at')->count())->toBe(2);
+});
+
+test('syncs only specified inbox when inboxId provided', function () {
+    $org = Organization::factory()->create();
+    $inbox1 = createGmailInbox($org);
+    $inbox2 = createGmailInbox($org);
+
+    $msg = fakeGmailMessage();
+
+    Http::fake(array_merge(
+        fakeGmailApiResponses([$msg]),
+        ['oauth2.googleapis.com/*' => Http::response(['access_token' => 'new', 'expires_in' => 3600])],
+    ));
+
+    (new SyncGmailInboxJob($inbox1->id))->handle(app(GmailService::class));
+
+    expect(Ticket::withoutGlobalScopes()->where('inbox_id', $inbox1->id)->count())->toBe(1);
+    expect(Ticket::withoutGlobalScopes()->where('inbox_id', $inbox2->id)->count())->toBe(0);
+});
+
+test('skips inactive inboxes', function () {
+    $inbox = Inbox::factory()->gmail()->inactive()->create([
+        'gmail_credentials' => [
+            'access_token' => 'test',
+            'refresh_token' => 'test',
+            'expires_at' => now()->addHour()->getTimestampMs(),
+        ],
+    ]);
+
+    Http::fake();
+
+    (new SyncGmailInboxJob)->handle(app(GmailService::class));
+
+    Http::assertNothingSent();
+});
+
+test('skips non-Gmail inboxes', function () {
+    Inbox::factory()->create([
+        'connection_type' => 'dns',
+        'is_active' => true,
+    ]);
+
+    Http::fake();
+
+    (new SyncGmailInboxJob)->handle(app(GmailService::class));
+
+    Http::assertNothingSent();
+});
+
+// --- Contact Handling ---
+
+test('creates new contact for unknown sender', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage([
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'Nieuw Persoon <nieuw@example.com>'],
+                ['name' => 'Subject', 'value' => 'Hallo'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Content</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    expect(Contact::withoutGlobalScopes()
+        ->where('email', 'nieuw@example.com')
+        ->where('organization_id', $inbox->organization_id)
+        ->exists()
+    )->toBeTrue();
+});
+
+test('skips email if contact is flagged', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+
+    $contact = Contact::factory()->flagged()->create([
+        'organization_id' => $org->id,
+        'email' => 'flagged@example.com',
+    ]);
+
+    $msg = fakeGmailMessage([
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'flagged@example.com'],
+                ['name' => 'Subject', 'value' => 'Blocked'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Content</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
+});
+
+// --- Block Patterns ---
+
+test('skips email if block pattern matches (contains)', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+
+    EmailBlockPattern::create([
+        'organization_id' => $org->id,
+        'pattern' => 'spam-keyword',
+        'match_type' => 'contains',
+        'is_active' => true,
+    ]);
+
+    $msg = fakeGmailMessage([
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'sender@example.com'],
+                ['name' => 'Subject', 'value' => 'This has spam-keyword in it'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Content</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('skips email if block pattern matches (regex)', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+
+    EmailBlockPattern::create([
+        'organization_id' => $org->id,
+        'pattern' => 'no-?reply@',
+        'match_type' => 'regex',
+        'is_active' => true,
+    ]);
+
+    $msg = fakeGmailMessage([
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'noreply@example.com'],
+                ['name' => 'Subject', 'value' => 'Auto reply'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Content</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
+});
+
+// --- Ticket Creation ---
+
+test('creates new ticket for new thread', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage(['threadId' => 'unique-thread-123']);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    $ticket = Ticket::withoutGlobalScopes()->where('gmail_thread_id', 'unique-thread-123')->first();
+    expect($ticket)->not->toBeNull();
+    expect($ticket->channel->value)->toBe('email');
+    expect($ticket->status->value)->toBe('new');
+    expect($ticket->inbox_id)->toBe($inbox->id);
+});
+
+test('reuses existing ticket for same thread', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+        'gmail_thread_id' => 'existing-thread',
+    ]);
+
+    $msg = fakeGmailMessage([
+        'id' => 'new-msg-id',
+        'threadId' => 'existing-thread',
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'jan@example.com'],
+                ['name' => 'Subject', 'value' => 'Follow up'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Follow up</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+    expect(TicketMessage::where('ticket_id', $ticket->id)->count())->toBe(1);
+});
+
+// --- Message Creation ---
+
+test('creates TicketMessage with correct fields', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage(['id' => 'unique-msg-123']);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    $ticketMessage = TicketMessage::where('gmail_message_id', 'unique-msg-123')->first();
+    expect($ticketMessage)->not->toBeNull();
+    expect($ticketMessage->author_type)->toBe(MessageAuthorType::Contact);
+    expect($ticketMessage->via)->toBe('email');
+    expect($ticketMessage->visibility)->toBe(MessageVisibility::Public);
+});
+
+test('sets message created_at from email internalDate', function () {
+    $inbox = createGmailInbox();
+    // Use a round second to avoid millisecond precision issues with SQLite
+    $specificTime = now()->subHours(3)->startOfSecond();
+
+    $msg = fakeGmailMessage([
+        'internalDate' => (string) $specificTime->getTimestampMs(),
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    $ticketMessage = TicketMessage::where('gmail_message_id', $msg['id'])->first();
+    expect($ticketMessage->created_at->getTimestamp())->toBe($specificTime->getTimestamp());
+});
+
+// --- Notifications ---
+
+test('creates Notification only for new tickets', function () {
+    Event::fake([TicketUpdated::class, MessageCreated::class, NotificationCreated::class]);
+
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+        'gmail_thread_id' => 'existing-thread',
+    ]);
+
+    // First message (new thread) — should create notification
+    $msg1 = fakeGmailMessage([
+        'id' => 'new-thread-msg',
+        'threadId' => 'brand-new-thread',
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'klant@example.com'],
+                ['name' => 'Subject', 'value' => 'Nieuw ticket'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Nieuw</p>')],
+        ],
+    ]);
+
+    // Second message (existing thread) — should NOT create notification
+    $msg2 = fakeGmailMessage([
+        'id' => 'followup-msg',
+        'threadId' => 'existing-thread',
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'jan@example.com'],
+                ['name' => 'Subject', 'value' => 'Follow up'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Follow up</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg1, $msg2]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    expect(Notification::count())->toBe(1);
+    expect(Notification::first()->type)->toBe('new_ticket');
+});
+
+// --- Job Dispatches ---
+
+test('dispatches ExecuteAutomationRulesJob with ticket_created for new tickets', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage();
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    Queue::assertPushed(ExecuteAutomationRulesJob::class, function ($job) use ($inbox) {
+        return $job->inboxId === $inbox->id && $job->eventType === 'ticket_created';
+    });
+});
+
+test('dispatches ExecuteAutomationRulesJob with message_added for follow-ups', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+        'gmail_thread_id' => 'existing-thread',
+    ]);
+
+    $msg = fakeGmailMessage([
+        'threadId' => 'existing-thread',
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'jan@example.com'],
+                ['name' => 'Subject', 'value' => 'Follow up'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Follow up</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    Queue::assertPushed(ExecuteAutomationRulesJob::class, function ($job) {
+        return $job->eventType === 'message_added';
+    });
+});
+
+test('dispatches SendDiscordLogJob when discord_log_webhook_url is set', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+
+    Inbox::withoutGlobalScopes()->where('id', $inbox->id)->update([
+        'discord_log_webhook_url' => 'https://discord.com/api/webhooks/123/abc',
+    ]);
+    $inbox->refresh();
+
+    $msg = fakeGmailMessage();
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    Queue::assertPushed(SendDiscordLogJob::class, function ($job) use ($inbox) {
+        return $job->inboxId === $inbox->id && $job->eventType === 'ticket_created';
+    });
+});
+
+test('does NOT dispatch SendDiscordLogJob when no webhook', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage();
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    Queue::assertNotPushed(SendDiscordLogJob::class);
+});
+
+// --- Dedup & SENT Skip ---
+
+test('skips SENT-only messages from inbox own address', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+
+    $msg = fakeGmailMessage([
+        'labelIds' => ['SENT'],
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => $inbox->email_address],
+                ['name' => 'Subject', 'value' => 'Outbound'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Outbound</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
+});
+
+test('updates existing message body when cid: references found', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+        'gmail_thread_id' => 'thread-with-images',
+    ]);
+
+    $existingMessage = TicketMessage::create([
+        'ticket_id' => $ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $contact->id,
+        'body' => '<img src="cid:image001@domain">',
+        'via' => 'email',
+        'visibility' => MessageVisibility::Public,
+        'gmail_message_id' => 'msg-with-cid',
+    ]);
+
+    $msg = fakeGmailMessage([
+        'id' => 'msg-with-cid',
+        'threadId' => 'thread-with-images',
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'jan@example.com'],
+                ['name' => 'Subject', 'value' => 'With image'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Updated body without cid</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    $existingMessage->refresh();
+    expect($existingMessage->body)->toContain('Updated body without cid');
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+});
+
+// --- Inbox Update ---
+
+test('updates last_synced_at on inbox', function () {
+    $inbox = createGmailInbox();
+
+    Http::fake([
+        'gmail.googleapis.com/*' => Http::response(['messages' => []]),
+    ]);
+
+    expect($inbox->last_synced_at)->toBeNull();
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    $inbox->refresh();
+    expect($inbox->last_synced_at)->not->toBeNull();
+});
+
+// --- Cron Monitoring ---
+
+test('updates cron_jobs timestamps when matching cron entry found', function () {
+    $cronJob = CronJob::create([
+        'name' => 'Gmail Sync',
+        'function_name' => 'gmail_sync',
+        'interval_minutes' => 5,
+        'is_active' => true,
+    ]);
+
+    createGmailInbox();
+
+    Http::fake([
+        'gmail.googleapis.com/*' => Http::response(['messages' => []]),
+    ]);
+
+    (new SyncGmailInboxJob)->handle(app(GmailService::class));
+
+    $cronJob->refresh();
+    expect($cronJob->last_run_at)->not->toBeNull();
+    expect($cronJob->next_run_at)->not->toBeNull();
+});
+
+test('creates cron_execution_log entry', function () {
+    $cronJob = CronJob::create([
+        'name' => 'Gmail Sync',
+        'function_name' => 'gmail_sync',
+        'interval_minutes' => 5,
+        'is_active' => true,
+    ]);
+
+    createGmailInbox();
+
+    Http::fake([
+        'gmail.googleapis.com/*' => Http::response(['messages' => []]),
+    ]);
+
+    (new SyncGmailInboxJob)->handle(app(GmailService::class));
+
+    $log = CronExecutionLog::where('job_id', $cronJob->id)->first();
+    expect($log)->not->toBeNull();
+    expect($log->status)->toBe('success');
+    expect($log->completed_at)->not->toBeNull();
+});
+
+// --- Error Resilience ---
+
+test('continues processing remaining inboxes after one fails', function () {
+    $org1 = Organization::factory()->create();
+    $org2 = Organization::factory()->create();
+
+    // Inbox1 will fail — invalid credentials
+    $inbox1 = Inbox::factory()->gmail()->create([
+        'organization_id' => $org1->id,
+        'gmail_credentials' => [
+            'access_token' => 'bad-token',
+            'refresh_token' => 'bad-refresh',
+            'expires_at' => now()->subHour()->getTimestampMs(), // expired
+        ],
+    ]);
+
+    // Inbox2 has valid credentials
+    $inbox2 = createGmailInbox($org2);
+
+    $msg = fakeGmailMessage();
+
+    Http::fake(array_merge(
+        fakeGmailApiResponses([$msg]),
+        [
+            // Token refresh for inbox1 will fail
+            'oauth2.googleapis.com/token' => Http::sequence()
+                ->push(['error' => 'invalid_grant'], 400)
+                ->push(['access_token' => 'good-token', 'expires_in' => 3600]),
+        ],
+    ));
+
+    (new SyncGmailInboxJob)->handle(app(GmailService::class));
+
+    // Inbox2 should still have processed messages
+    expect(Ticket::withoutGlobalScopes()->where('inbox_id', $inbox2->id)->count())->toBe(1);
+});
+
+// --- Broadcast Events ---
+
+test('dispatches TicketUpdated(created) for new tickets', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage();
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    Event::assertDispatched(TicketUpdated::class, function ($event) {
+        return $event->action === 'created';
+    });
+});
+
+test('dispatches MessageCreated for new messages', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage();
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    Event::assertDispatched(MessageCreated::class);
+});
+
+test('dispatches TicketUpdated(updated) for follow-up messages', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+        'gmail_thread_id' => 'existing-thread',
+    ]);
+
+    $msg = fakeGmailMessage([
+        'threadId' => 'existing-thread',
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'jan@example.com'],
+                ['name' => 'Subject', 'value' => 'Follow up'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Follow up</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    Event::assertDispatched(TicketUpdated::class, function ($event) {
+        return $event->action === 'updated';
+    });
+});
+
+// --- Contact Priority Inheritance ---
+
+test('inherits contact priority for new tickets', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+
+    Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'vip@example.com',
+        'priority' => 'high',
+    ]);
+
+    $msg = fakeGmailMessage([
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'vip@example.com'],
+                ['name' => 'Subject', 'value' => 'VIP request'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Important</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class));
+
+    $ticket = Ticket::withoutGlobalScopes()->first();
+    expect($ticket->priority->value)->toBe('high');
+});
