@@ -273,6 +273,7 @@ test('agent-stats: returns one entry per assignee', function () {
         'inbox_id' => $this->inbox->id,
         'requester_id' => $this->contact->id,
         'status' => 'resolved',
+        'created_at' => now()->subHours(2),
         'first_response_at' => now()->subHour(),
     ]);
 
@@ -298,6 +299,7 @@ test('agent-stats: returns one entry per assignee', function () {
     expect($agent1Stats['assigned_count'])->toBe(2);
     expect($agent1Stats['resolved_count'])->toBe(1);
     expect($agent1Stats['agent_name'])->toBe('Agent Één');
+    expect($agent1Stats['avg_response_time_hours'])->toEqual(1.0);
 });
 
 test('agent-stats: returns null avg_response_time_hours when no responses', function () {

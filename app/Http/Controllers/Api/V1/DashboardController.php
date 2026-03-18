@@ -88,7 +88,8 @@ class DashboardController extends Controller
     {
         $orgId = app('current_organization_id');
 
-        // Aggregate counts via SQL (database-agnostic)
+        $diffExpr = $this->secondsDiffExpression('tickets.created_at', 'tickets.first_response_at');
+
         $agents = DB::table('ticket_assignees')
             ->join('tickets', 'ticket_assignees.ticket_id', '=', 'tickets.id')
             ->join('users', 'ticket_assignees.user_id', '=', 'users.id')
@@ -98,39 +99,21 @@ class DashboardController extends Controller
                 'users.name as agent_name',
                 DB::raw('COUNT(DISTINCT ticket_assignees.ticket_id) as assigned_count'),
                 DB::raw("SUM(CASE WHEN tickets.status IN ('resolved', 'closed') THEN 1 ELSE 0 END) as resolved_count"),
+                DB::raw("AVG(CASE WHEN tickets.first_response_at IS NOT NULL THEN {$diffExpr} ELSE NULL END) as avg_response_time_seconds"),
             )
             ->groupBy('users.id', 'users.name')
             ->orderByDesc('assigned_count')
             ->get();
 
-        // Compute avg response time per agent in PHP (avoids MySQL-specific TIMESTAMPDIFF)
-        $responseRows = DB::table('ticket_assignees')
-            ->join('tickets', 'ticket_assignees.ticket_id', '=', 'tickets.id')
-            ->where('tickets.organization_id', $orgId)
-            ->whereNotNull('tickets.first_response_at')
-            ->select('ticket_assignees.user_id', 'tickets.created_at', 'tickets.first_response_at')
-            ->get();
-
-        $agentResponseTimes = [];
-        foreach ($responseRows as $row) {
-            $seconds = abs(strtotime($row->first_response_at) - strtotime($row->created_at));
-            $agentResponseTimes[$row->user_id][] = $seconds;
-        }
-
-        $result = $agents->map(function ($agent) use ($agentResponseTimes) {
-            $times = $agentResponseTimes[$agent->agent_id] ?? [];
-            $avgHours = count($times) > 0
-                ? round(array_sum($times) / count($times) / 3600, 1)
-                : null;
-
-            return [
-                'agent_id' => $agent->agent_id,
-                'agent_name' => $agent->agent_name,
-                'assigned_count' => (int) $agent->assigned_count,
-                'resolved_count' => (int) $agent->resolved_count,
-                'avg_response_time_hours' => $avgHours,
-            ];
-        });
+        $result = $agents->map(fn ($agent) => [
+            'agent_id' => $agent->agent_id,
+            'agent_name' => $agent->agent_name,
+            'assigned_count' => (int) $agent->assigned_count,
+            'resolved_count' => (int) $agent->resolved_count,
+            'avg_response_time_hours' => $agent->avg_response_time_seconds !== null
+                ? round($agent->avg_response_time_seconds / 3600, 1)
+                : null,
+        ]);
 
         return response()->json($result->values());
     }
@@ -162,26 +145,37 @@ class DashboardController extends Controller
     }
 
     /**
-     * Compute the average hours between created_at and the given timestamp column.
-     * Uses PHP-level computation to avoid database-specific functions (TIMESTAMPDIFF).
+     * Compute the average hours between created_at and the given timestamp column
+     * using a single SQL aggregate (O(1) memory regardless of row count).
      */
     private function computeAvgHours(string $orgId, string $column): ?float
     {
-        $tickets = DB::table('tickets')
+        if (! in_array($column, ['first_response_at', 'resolved_at'], true)) {
+            throw new \InvalidArgumentException("Invalid column: {$column}");
+        }
+
+        $diffExpr = $this->secondsDiffExpression('created_at', $column);
+
+        $avgSeconds = DB::table('tickets')
             ->where('organization_id', $orgId)
             ->whereNotNull($column)
-            ->select('created_at', $column)
-            ->get();
+            ->avg(DB::raw($diffExpr));
 
-        if ($tickets->isEmpty()) {
-            return null;
+        return $avgSeconds !== null
+            ? round($avgSeconds / 3600, 1)
+            : null;
+    }
+
+    /**
+     * Return a SQL expression that computes the difference in seconds between two columns.
+     * Uses TIMESTAMPDIFF for MySQL and strftime for SQLite (used in tests).
+     */
+    private function secondsDiffExpression(string $fromColumn, string $toColumn): string
+    {
+        if (DB::getDriverName() === 'sqlite') {
+            return "(strftime('%s', {$toColumn}) - strftime('%s', {$fromColumn}))";
         }
 
-        $totalSeconds = 0;
-        foreach ($tickets as $ticket) {
-            $totalSeconds += abs(strtotime($ticket->$column) - strtotime($ticket->created_at));
-        }
-
-        return round($totalSeconds / $tickets->count() / 3600, 1);
+        return "TIMESTAMPDIFF(SECOND, {$fromColumn}, {$toColumn})";
     }
 }
