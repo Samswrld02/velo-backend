@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Events\CronJobUpdated;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -9,6 +10,23 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class CronJob extends Model
 {
     use HasUuids;
+
+    protected static function boot(): void
+    {
+        parent::boot();
+
+        static::created(function (self $cronJob): void {
+            CronJobUpdated::dispatch($cronJob->id, 'created');
+        });
+
+        static::updated(function (self $cronJob): void {
+            CronJobUpdated::dispatch($cronJob->id, 'updated');
+        });
+
+        static::deleted(function (self $cronJob): void {
+            CronJobUpdated::dispatch($cronJob->id, 'deleted');
+        });
+    }
 
     /**
      * @var list<string>
