@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\V1\CrmActivityController;
 use App\Http\Controllers\Api\V1\CrmDealController;
 use App\Http\Controllers\Api\V1\CrmPipelineController;
 use App\Http\Controllers\Api\V1\CrmPipelineStageController;
+use App\Http\Controllers\Api\V1\CronJobController;
 use App\Http\Controllers\Api\V1\DashboardController;
 use App\Http\Controllers\Api\V1\DiscordHookController;
 use App\Http\Controllers\Api\V1\DiscordLogController;
@@ -115,7 +116,12 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             // Admin-only routes (BE-05: RequireAdmin middleware)
             Route::middleware('admin')->prefix('admin')->name('admin.')->group(function () {
                 // User & Org Management (BE-26)
+
                 // Cron Jobs & Monitoring (BE-27)
+                Route::get('cron-jobs', [CronJobController::class, 'index'])->name('cron-jobs.index');
+                Route::patch('cron-jobs/{job}', [CronJobController::class, 'update'])->name('cron-jobs.update');
+                Route::post('cron-jobs/{job}/trigger', [CronJobController::class, 'trigger'])->name('cron-jobs.trigger');
+                Route::get('cron-jobs/{job}/logs', [CronJobController::class, 'logs'])->name('cron-jobs.logs');
             });
         });
     });
