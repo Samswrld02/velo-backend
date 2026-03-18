@@ -19,6 +19,7 @@ use App\Models\Ticket;
 use App\Models\TicketMessage;
 use App\Services\EmailBlockPatternService;
 use App\Services\GmailService;
+use App\Services\SlaService;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Event;
@@ -116,7 +117,7 @@ test('syncs all active Gmail inboxes when inboxId is null', function () {
         ['oauth2.googleapis.com/*' => Http::response(['access_token' => 'new', 'expires_in' => 3600])],
     ));
 
-    (new SyncGmailInboxJob)->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob)->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     // Both inboxes get same 2 messages, but gmail_message_id is globally unique,
     // so dedup skips the second inbox's copies. 2 tickets total.
@@ -138,7 +139,7 @@ test('syncs only specified inbox when inboxId provided', function () {
         ['oauth2.googleapis.com/*' => Http::response(['access_token' => 'new', 'expires_in' => 3600])],
     ));
 
-    (new SyncGmailInboxJob($inbox1->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox1->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     expect(Ticket::withoutGlobalScopes()->where('inbox_id', $inbox1->id)->count())->toBe(1);
     expect(Ticket::withoutGlobalScopes()->where('inbox_id', $inbox2->id)->count())->toBe(0);
@@ -155,7 +156,7 @@ test('skips inactive inboxes', function () {
 
     Http::fake();
 
-    (new SyncGmailInboxJob)->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob)->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     Http::assertNothingSent();
 });
@@ -168,7 +169,7 @@ test('skips non-Gmail inboxes', function () {
 
     Http::fake();
 
-    (new SyncGmailInboxJob)->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob)->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     Http::assertNothingSent();
 });
@@ -190,7 +191,7 @@ test('creates new contact for unknown sender', function () {
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     expect(Contact::withoutGlobalScopes()
         ->where('email', 'nieuw@example.com')
@@ -221,7 +222,7 @@ test('skips email if contact is flagged', function () {
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
 });
@@ -252,7 +253,7 @@ test('skips email if block pattern matches (contains)', function () {
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
 });
@@ -281,7 +282,7 @@ test('skips email if block pattern matches (regex)', function () {
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
 });
@@ -294,7 +295,7 @@ test('creates new ticket for new thread', function () {
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     $ticket = Ticket::withoutGlobalScopes()->where('gmail_thread_id', 'unique-thread-123')->first();
     expect($ticket)->not->toBeNull();
@@ -333,7 +334,7 @@ test('reuses existing ticket for same thread', function () {
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
     expect(TicketMessage::where('ticket_id', $ticket->id)->count())->toBe(1);
@@ -347,7 +348,7 @@ test('creates TicketMessage with correct fields', function () {
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     $ticketMessage = TicketMessage::where('gmail_message_id', 'unique-msg-123')->first();
     expect($ticketMessage)->not->toBeNull();
@@ -367,7 +368,7 @@ test('sets message created_at from email internalDate', function () {
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     $ticketMessage = TicketMessage::where('gmail_message_id', $msg['id'])->first();
     expect($ticketMessage->created_at->getTimestamp())->toBe($specificTime->getTimestamp());
@@ -422,7 +423,7 @@ test('creates Notification only for new tickets', function () {
 
     Http::fake(fakeGmailApiResponses([$msg1, $msg2]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     expect(Notification::count())->toBe(1);
     expect(Notification::first()->type)->toBe('new_ticket');
@@ -436,7 +437,7 @@ test('dispatches ExecuteAutomationRulesJob with ticket_created for new tickets',
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     Queue::assertPushed(ExecuteAutomationRulesJob::class, function ($job) use ($inbox) {
         return $job->inboxId === $inbox->id && $job->eventType === 'ticket_created';
@@ -472,7 +473,7 @@ test('dispatches ExecuteAutomationRulesJob with message_added for follow-ups', f
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     Queue::assertPushed(ExecuteAutomationRulesJob::class, function ($job) {
         return $job->eventType === 'message_added';
@@ -492,7 +493,7 @@ test('dispatches SendDiscordLogJob when discord_log_webhook_url is set', functio
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     Queue::assertPushed(SendDiscordLogJob::class, function ($job) use ($inbox) {
         return $job->inboxId === $inbox->id && $job->eventType === 'ticket_created';
@@ -505,7 +506,7 @@ test('does NOT dispatch SendDiscordLogJob when no webhook', function () {
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     Queue::assertNotPushed(SendDiscordLogJob::class);
 });
@@ -530,7 +531,7 @@ test('skips SENT-only messages from inbox own address', function () {
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
 });
@@ -575,7 +576,7 @@ test('updates existing message body when cid: references found', function () {
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     $existingMessage->refresh();
     expect($existingMessage->body)->toContain('Updated body without cid');
@@ -593,7 +594,7 @@ test('updates last_synced_at on inbox', function () {
 
     expect($inbox->last_synced_at)->toBeNull();
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     $inbox->refresh();
     expect($inbox->last_synced_at)->not->toBeNull();
@@ -615,7 +616,7 @@ test('updates cron_jobs timestamps when matching cron entry found', function () 
         'gmail.googleapis.com/*' => Http::response(['messages' => []]),
     ]);
 
-    (new SyncGmailInboxJob)->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob)->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     $cronJob->refresh();
     expect($cronJob->last_run_at)->not->toBeNull();
@@ -636,7 +637,7 @@ test('creates cron_execution_log entry', function () {
         'gmail.googleapis.com/*' => Http::response(['messages' => []]),
     ]);
 
-    (new SyncGmailInboxJob)->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob)->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     $log = CronExecutionLog::where('job_id', $cronJob->id)->first();
     expect($log)->not->toBeNull();
@@ -675,7 +676,7 @@ test('continues processing remaining inboxes after one fails', function () {
         ],
     ));
 
-    (new SyncGmailInboxJob)->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob)->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     // Inbox2 should still have processed messages
     expect(Ticket::withoutGlobalScopes()->where('inbox_id', $inbox2->id)->count())->toBe(1);
@@ -689,7 +690,7 @@ test('dispatches TicketUpdated(created) for new tickets', function () {
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     Event::assertDispatched(TicketUpdated::class, function ($event) {
         return $event->action === 'created';
@@ -702,7 +703,7 @@ test('dispatches MessageCreated for new messages', function () {
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     Event::assertDispatched(MessageCreated::class);
 });
@@ -736,7 +737,7 @@ test('dispatches TicketUpdated(updated) for follow-up messages', function () {
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     Event::assertDispatched(TicketUpdated::class, function ($event) {
         return $event->action === 'updated';
@@ -768,7 +769,7 @@ test('inherits contact priority for new tickets', function () {
 
     Http::fake(fakeGmailApiResponses([$msg]));
 
-    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class));
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     $ticket = Ticket::withoutGlobalScopes()->first();
     expect($ticket->priority->value)->toBe('high');

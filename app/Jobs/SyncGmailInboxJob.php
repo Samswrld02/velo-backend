@@ -21,6 +21,7 @@ use App\Models\TicketMessage;
 use App\Models\TrelloEmailCommand;
 use App\Services\EmailBlockPatternService;
 use App\Services\GmailService;
+use App\Services\SlaService;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -41,7 +42,7 @@ class SyncGmailInboxJob implements ShouldQueue
         public readonly ?string $inboxId = null,
     ) {}
 
-    public function handle(GmailService $gmailService, EmailBlockPatternService $blockPatternService): void
+    public function handle(GmailService $gmailService, EmailBlockPatternService $blockPatternService, SlaService $slaService): void
     {
         $cronJob = CronJob::where('function_name', 'gmail_sync')->first();
         $executionLog = null;
@@ -65,7 +66,7 @@ class SyncGmailInboxJob implements ShouldQueue
 
             foreach ($inboxes as $inbox) {
                 try {
-                    $processedCount += $this->syncInbox($inbox, $gmailService);
+                    $processedCount += $this->syncInbox($inbox, $gmailService, $blockPatternService, $slaService);
                 } catch (\Throwable $e) {
                     Log::error("Gmail sync mislukt voor inbox {$inbox->id}: ".$e->getMessage());
                 }
@@ -100,7 +101,7 @@ class SyncGmailInboxJob implements ShouldQueue
         }
     }
 
-    private function syncInbox(Inbox $inbox, GmailService $gmailService): int
+    private function syncInbox(Inbox $inbox, GmailService $gmailService, EmailBlockPatternService $blockPatternService, SlaService $slaService): int
     {
         $credentials = $inbox->gmail_credentials;
 
@@ -117,7 +118,7 @@ class SyncGmailInboxJob implements ShouldQueue
 
         foreach ($messages as $message) {
             try {
-                if ($this->processMessage($message, $inbox, $accessToken, $gmailService, $blockPatternService)) {
+                if ($this->processMessage($message, $inbox, $accessToken, $gmailService, $blockPatternService, $slaService)) {
                     $processedCount++;
                 }
             } catch (\Throwable $e) {
@@ -145,6 +146,7 @@ class SyncGmailInboxJob implements ShouldQueue
         string $accessToken,
         GmailService $gmailService,
         EmailBlockPatternService $blockPatternService,
+        SlaService $slaService,
     ): bool {
         $gmailMessageId = $message['id'];
         $threadId = $message['threadId'] ?? null;
@@ -253,6 +255,8 @@ class SyncGmailInboxJob implements ShouldQueue
             ]);
 
             TicketUpdated::dispatch($ticket->id, $inbox->organization_id, 'created');
+
+            $slaService->calculateDeadline($ticket);
         }
 
         // Create ticket message

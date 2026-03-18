@@ -18,6 +18,7 @@ use App\Models\Contact;
 use App\Models\Inbox;
 use App\Models\Ticket;
 use App\Models\TicketAssignee;
+use App\Services\SlaService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -81,7 +82,7 @@ class TicketController extends Controller
         return new TicketResource($ticket);
     }
 
-    public function store(StoreTicketRequest $request): JsonResponse
+    public function store(StoreTicketRequest $request, SlaService $slaService): JsonResponse
     {
         $this->authorize('create', Ticket::class);
 
@@ -128,6 +129,8 @@ class TicketController extends Controller
         ]);
 
         TicketUpdated::dispatch($ticket->id, $ticket->organization_id, 'created');
+
+        $slaService->calculateDeadline($ticket);
 
         $ticket->load(['requester', 'assignees', 'inbox']);
 
