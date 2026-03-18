@@ -7,6 +7,8 @@ use App\Http\Controllers\Api\V1\CrmDealController;
 use App\Http\Controllers\Api\V1\CrmPipelineController;
 use App\Http\Controllers\Api\V1\CrmPipelineStageController;
 use App\Http\Controllers\Api\V1\DashboardController;
+use App\Http\Controllers\Api\V1\DiscordHookController;
+use App\Http\Controllers\Api\V1\DiscordLogController;
 use App\Http\Controllers\Api\V1\EmailBlockPatternController;
 use App\Http\Controllers\Api\V1\EmailTemplateController;
 use App\Http\Controllers\Api\V1\GmailOAuthController;
@@ -89,6 +91,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::apiResource('email-templates', EmailTemplateController::class);
             // Automation Rules (BE-23)
             // Discord (BE-24)
+            Route::patch('inboxes/{inbox}/discord', [DiscordHookController::class, 'update'])->name('inboxes.discord');
+            Route::post('discord-log', [DiscordLogController::class, 'store'])->name('discord-log.store');
             // Trello (BE-25)
             // CRM Pipelines & Deals (BE-19)
             Route::apiResource('crm/pipelines', CrmPipelineController::class);
