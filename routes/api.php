@@ -2,6 +2,9 @@
 
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\ContactController;
+use App\Http\Controllers\Api\V1\CrmDealController;
+use App\Http\Controllers\Api\V1\CrmPipelineController;
+use App\Http\Controllers\Api\V1\CrmPipelineStageController;
 use App\Http\Controllers\Api\V1\GmailOAuthController;
 use App\Http\Controllers\Api\V1\InboxController;
 use App\Http\Controllers\Api\V1\InboxUserController;
@@ -78,7 +81,12 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             // Automation Rules (BE-23)
             // Discord (BE-24)
             // Trello (BE-25)
-            // CRM (BE-19, BE-20)
+            // CRM Pipelines & Deals (BE-19)
+            Route::apiResource('crm/pipelines', CrmPipelineController::class);
+            Route::apiResource('crm/pipelines/{pipeline}/stages', CrmPipelineStageController::class);
+            Route::patch('crm/deals/{deal}/move', [CrmDealController::class, 'move'])->name('crm.deals.move');
+            Route::apiResource('crm/deals', CrmDealController::class);
+            // CRM Activities (BE-20)
             // Dashboard (BE-21)
             // Export (BE-28)
 
