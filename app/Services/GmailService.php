@@ -315,11 +315,41 @@ class GmailService
     }
 
     /**
+     * Fetch the RFC 2822 Message-ID header from a Gmail message.
+     *
+     * Gmail's API message ID (e.g. "18d8f3c...") differs from the RFC 2822
+     * Message-ID header (e.g. "<CADVnQy...@mail.gmail.com>"). Email threading
+     * via In-Reply-To/References requires the RFC header value.
+     */
+    public function fetchMessageIdHeader(string $accessToken, string $gmailMessageId): ?string
+    {
+        $response = Http::withToken($accessToken)
+            ->get(self::GMAIL_API_BASE."/messages/{$gmailMessageId}", [
+                'format' => 'metadata',
+                'metadataHeaders' => 'Message-ID',
+            ]);
+
+        if (! $response->successful()) {
+            return null;
+        }
+
+        $headers = $response->json('payload.headers', []);
+        foreach ($headers as $header) {
+            if (strtolower($header['name']) === 'message-id') {
+                return $header['value'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Send an email via Gmail API.
      *
-     * @return array{id: string, threadId: string}
+     * Constructs an RFC 2822 email with multipart/alternative (plain + HTML)
+     * and sends it via the Gmail messages.send endpoint.
      *
-     * @see BE-16 for full implementation
+     * @return array<string, mixed>
      */
     public function sendEmail(
         string $accessToken,
@@ -330,7 +360,51 @@ class GmailService
         ?string $threadId = null,
         ?string $inReplyTo = null,
     ): array {
-        // BE-16: Full Gmail send implementation
-        return [];
+        $boundary = 'boundary_'.time();
+        $plainText = html_entity_decode(strip_tags($body), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        $lines = [
+            "From: {$from}",
+            "To: {$to}",
+            "Subject: {$subject}",
+            'MIME-Version: 1.0',
+            "Content-Type: multipart/alternative; boundary=\"{$boundary}\"",
+        ];
+
+        if ($inReplyTo) {
+            $lines[] = "In-Reply-To: {$inReplyTo}";
+            $lines[] = "References: {$inReplyTo}";
+        }
+
+        $lines = array_merge($lines, [
+            '',
+            "--{$boundary}",
+            'Content-Type: text/plain; charset="UTF-8"',
+            '',
+            $plainText,
+            '',
+            "--{$boundary}",
+            'Content-Type: text/html; charset="UTF-8"',
+            '',
+            $body,
+            '',
+            "--{$boundary}--",
+        ]);
+
+        $raw = rtrim(strtr(base64_encode(implode("\r\n", $lines)), '+/', '-_'), '=');
+
+        $payload = ['raw' => $raw];
+        if ($threadId) {
+            $payload['threadId'] = $threadId;
+        }
+
+        $response = Http::withToken($accessToken)
+            ->post(self::GMAIL_API_BASE.'/messages/send', $payload);
+
+        if (! $response->successful()) {
+            throw new \RuntimeException('Gmail verzending mislukt: '.$response->body());
+        }
+
+        return $response->json();
     }
 }
