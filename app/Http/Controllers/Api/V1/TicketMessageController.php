@@ -13,11 +13,16 @@ use App\Http\Resources\TicketMessageResource;
 use App\Jobs\SendTicketReplyJob;
 use App\Models\ActivityLog;
 use App\Models\Ticket;
+use App\Services\HtmlSanitizerService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 
 class TicketMessageController extends Controller
 {
+    public function __construct(
+        private readonly HtmlSanitizerService $sanitizer,
+    ) {}
+
     public function index(Ticket $ticket): JsonResponse
     {
         $this->ensureOrganizationScope($ticket);
@@ -42,7 +47,7 @@ class TicketMessageController extends Controller
             'author_type' => $validated['author_type'],
             'author_id' => $request->user()->id,
             'visibility' => $validated['visibility'],
-            'body' => $this->sanitizeHtml($validated['body']),
+            'body' => $this->sanitizer->sanitize($validated['body']),
             'in_reply_to_message_id' => $validated['in_reply_to_message_id'] ?? null,
         ]);
 
@@ -67,7 +72,7 @@ class TicketMessageController extends Controller
             'author_type' => MessageAuthorType::Agent->value,
             'author_id' => $user->id,
             'visibility' => MessageVisibility::Public->value,
-            'body' => $this->sanitizeHtml($request->validated('body')),
+            'body' => $this->sanitizer->sanitize($request->validated('body')),
             'via' => 'email',
             'in_reply_to_message_id' => $request->validated('in_reply_to_message_id'),
         ]);
@@ -109,30 +114,5 @@ class TicketMessageController extends Controller
         if ($ticket->organization_id !== app('current_organization_id')) {
             throw new ModelNotFoundException;
         }
-    }
-
-    private function sanitizeHtml(string $html): string
-    {
-        $config = \HTMLPurifier_Config::createDefault();
-        $config->set('HTML.Allowed',
-            'p,br,strong,em,u,s,'.
-            'a[href|target|rel],'.
-            'ul,ol,li,'.
-            'h1,h2,h3,h4,h5,h6,'.
-            'blockquote,pre,code,'.
-            'table,thead,tbody,tr,th[colspan|rowspan],td[colspan|rowspan],'.
-            'div,span,'.
-            'img[src|alt|title|class|style|width|height]'
-        );
-        $config->set('URI.AllowedSchemes', ['http' => true, 'https' => true]);
-        $config->set('HTML.TargetBlank', true);
-
-        if (app()->environment('testing')) {
-            $config->set('Cache.DefinitionImpl', null);
-        } else {
-            $config->set('Cache.SerializerPath', storage_path('framework/htmlpurifier'));
-        }
-
-        return (new \HTMLPurifier($config))->purify($html);
     }
 }
