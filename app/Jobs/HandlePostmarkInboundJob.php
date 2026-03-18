@@ -11,11 +11,11 @@ use App\Enums\TicketType;
 use App\Events\MessageCreated;
 use App\Events\TicketUpdated;
 use App\Models\Contact;
-use App\Models\EmailBlockPattern;
 use App\Models\Inbox;
 use App\Models\Notification;
 use App\Models\Ticket;
 use App\Models\TicketMessage;
+use App\Services\EmailBlockPatternService;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -38,7 +38,7 @@ class HandlePostmarkInboundJob implements ShouldQueue
         public readonly array $payload,
     ) {}
 
-    public function handle(): void
+    public function handle(EmailBlockPatternService $blockPatternService): void
     {
         $fromEmail = $this->extractEmail($this->payload['From'] ?? '');
         $fromName = mb_substr($this->payload['FromName'] ?? $fromEmail, 0, 100);
@@ -104,7 +104,7 @@ class HandlePostmarkInboundJob implements ShouldQueue
         }
 
         // Check email block patterns
-        if ($this->isBlocked($inbox->organization_id, $fromEmail, $subject, $body)) {
+        if ($blockPatternService->isBlocked($inbox->organization_id, $fromEmail, $subject, $body)) {
             return;
         }
 
@@ -228,34 +228,5 @@ class HandlePostmarkInboundJob implements ShouldQueue
         }
 
         return trim($input);
-    }
-
-    /**
-     * Check if the email should be blocked by any active block pattern.
-     */
-    private function isBlocked(string $organizationId, string $fromEmail, string $subject, string $body): bool
-    {
-        $patterns = EmailBlockPattern::withoutGlobalScopes()
-            ->where('organization_id', $organizationId)
-            ->where('is_active', true)
-            ->get();
-
-        if ($patterns->isEmpty()) {
-            return false;
-        }
-
-        $textToCheck = mb_strtolower($fromEmail."\n".$subject."\n".strip_tags($body));
-
-        return $patterns->contains(function (EmailBlockPattern $pattern) use ($textToCheck, $fromEmail, $subject, $body): bool {
-            $lowerPattern = mb_strtolower($pattern->pattern);
-
-            return match ($pattern->match_type) {
-                'contains' => str_contains($textToCheck, $lowerPattern),
-                'starts_with' => str_starts_with($textToCheck, $lowerPattern),
-                'exact' => $textToCheck === $lowerPattern,
-                'regex' => (bool) @preg_match('/'.str_replace('/', '\/', $pattern->pattern).'/i', $fromEmail."\n".$subject."\n".$body),
-                default => false,
-            };
-        });
     }
 }
