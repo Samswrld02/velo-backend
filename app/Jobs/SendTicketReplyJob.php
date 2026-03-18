@@ -6,6 +6,7 @@ use App\Models\EmailTemplate;
 use App\Models\TicketMessage;
 use App\Services\GmailService;
 use App\Services\PostmarkService;
+use App\Services\TemplateVariableService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -20,7 +21,7 @@ class SendTicketReplyJob implements ShouldQueue
         public readonly string $organizationId,
     ) {}
 
-    public function handle(GmailService $gmailService, PostmarkService $postmarkService): void
+    public function handle(GmailService $gmailService, PostmarkService $postmarkService, TemplateVariableService $templateService): void
     {
         $message = TicketMessage::with([
             'ticket.inbox',
@@ -61,8 +62,8 @@ class SendTicketReplyJob implements ShouldQueue
                 ->find($organization->default_email_template_id);
 
             if ($template) {
-                $subject = $this->substituteVariables($template->subject, $variables);
-                $bodyHtml = $this->substituteVariables($template->body_html, $variables);
+                $subject = $templateService->substitute($template->subject, $variables);
+                $bodyHtml = $templateService->substitute($template->body_html, $variables);
             }
         }
 
@@ -101,19 +102,5 @@ class SendTicketReplyJob implements ShouldQueue
             'recipientEmail' => $contact->email,
             'recipientName' => $contact->name,
         ]);
-    }
-
-    /**
-     * Replace {variable} placeholders in a template string.
-     *
-     * @param  array<string, string>  $variables
-     */
-    private function substituteVariables(string $template, array $variables): string
-    {
-        foreach ($variables as $key => $value) {
-            $template = str_replace('{'.$key.'}', $value, $template);
-        }
-
-        return $template;
     }
 }
