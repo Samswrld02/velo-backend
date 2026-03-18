@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\V1\Admin\OrganizationController as AdminOrganizationController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\AutomationActionController;
 use App\Http\Controllers\Api\V1\AutomationRuleController;
@@ -26,6 +27,7 @@ use App\Http\Controllers\Api\V1\TicketController;
 use App\Http\Controllers\Api\V1\TicketMessageController;
 use App\Http\Controllers\Api\V1\TicketNotepadController;
 use App\Http\Controllers\Api\V1\TicketTagController;
+use App\Http\Controllers\Api\V1\UserRoleController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->name('api.v1.')->group(function () {
@@ -116,7 +118,14 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             // Admin-only routes (BE-05: RequireAdmin middleware)
             Route::middleware('admin')->prefix('admin')->name('admin.')->group(function () {
                 // User & Org Management (BE-26)
-
+                Route::apiResource('users', UserRoleController::class)->except(['show']);
+                Route::apiResource('organizations', AdminOrganizationController::class);
+                Route::post('organizations/{organization}/users', [AdminOrganizationController::class, 'addUser'])
+                    ->name('organizations.users.store');
+                Route::delete('organizations/{organization}/users/{user}', [AdminOrganizationController::class, 'removeUser'])
+                    ->name('organizations.users.destroy');
+                Route::post('organizations/{organization}/logo', [AdminOrganizationController::class, 'uploadLogo'])
+                    ->name('organizations.logo');
                 // Cron Jobs & Monitoring (BE-27)
                 Route::get('cron-jobs', [CronJobController::class, 'index'])->name('cron-jobs.index');
                 Route::patch('cron-jobs/{job}', [CronJobController::class, 'update'])->name('cron-jobs.update');
