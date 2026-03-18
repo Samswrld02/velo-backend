@@ -23,6 +23,7 @@ class UserResource extends JsonResource
             'is_admin' => $this->relationLoaded('roles')
                 ? $this->roles->contains(fn (UserRole $r): bool => $r->role === AppRole::Admin)
                 : $this->isAdmin(),
+            'active' => $this->active,
             'email_signature' => $this->email_signature,
             'preferences' => $this->preferences,
             'created_at' => $this->created_at->toISOString(),
