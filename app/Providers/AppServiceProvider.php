@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Models\Contact;
+use App\Models\CrmActivity;
 use App\Models\CrmDeal;
 use App\Models\CrmPipeline;
 use App\Models\Inbox;
@@ -13,6 +14,7 @@ use App\Models\TicketTag;
 use App\Models\User;
 use App\Observers\TicketNumberObserver;
 use App\Policies\ContactPolicy;
+use App\Policies\CrmActivityPolicy;
 use App\Policies\CrmDealPolicy;
 use App\Policies\CrmPipelinePolicy;
 use App\Policies\InboxPolicy;
@@ -62,5 +64,6 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(TicketTag::class, TicketTagPolicy::class);
         Gate::policy(CrmPipeline::class, CrmPipelinePolicy::class);
         Gate::policy(CrmDeal::class, CrmDealPolicy::class);
+        Gate::policy(CrmActivity::class, CrmActivityPolicy::class);
     }
 }

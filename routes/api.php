@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\ContactController;
+use App\Http\Controllers\Api\V1\CrmActivityController;
 use App\Http\Controllers\Api\V1\CrmDealController;
 use App\Http\Controllers\Api\V1\CrmPipelineController;
 use App\Http\Controllers\Api\V1\CrmPipelineStageController;
@@ -89,6 +90,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::patch('crm/deals/{deal}/move', [CrmDealController::class, 'move'])->name('crm.deals.move');
             Route::apiResource('crm/deals', CrmDealController::class);
             // CRM Activities (BE-20)
+            Route::apiResource('crm/activities', CrmActivityController::class);
             // Dashboard (BE-21)
             // Export (BE-28)
 
