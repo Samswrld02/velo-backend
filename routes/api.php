@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\V1\CrmActivityController;
 use App\Http\Controllers\Api\V1\CrmDealController;
 use App\Http\Controllers\Api\V1\CrmPipelineController;
 use App\Http\Controllers\Api\V1\CrmPipelineStageController;
+use App\Http\Controllers\Api\V1\DashboardController;
 use App\Http\Controllers\Api\V1\EmailBlockPatternController;
 use App\Http\Controllers\Api\V1\GmailOAuthController;
 use App\Http\Controllers\Api\V1\InboxController;
@@ -95,6 +96,10 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             // CRM Activities (BE-20)
             Route::apiResource('crm/activities', CrmActivityController::class);
             // Dashboard (BE-21)
+            Route::get('dashboard/stats', [DashboardController::class, 'stats'])->name('dashboard.stats');
+            Route::get('dashboard/trend', [DashboardController::class, 'trend'])->name('dashboard.trend');
+            Route::get('dashboard/agent-stats', [DashboardController::class, 'agentStats'])->name('dashboard.agent-stats');
+            Route::get('dashboard/activity-feed', [DashboardController::class, 'activityFeed'])->name('dashboard.activity-feed');
             // Export (BE-28)
 
             // Admin-only routes (BE-05: RequireAdmin middleware)
