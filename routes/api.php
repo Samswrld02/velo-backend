@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\AutomationActionController;
+use App\Http\Controllers\Api\V1\AutomationRuleController;
 use App\Http\Controllers\Api\V1\ContactController;
 use App\Http\Controllers\Api\V1\CrmActivityController;
 use App\Http\Controllers\Api\V1\CrmDealController;
@@ -90,6 +92,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             // Email Templates (BE-22)
             Route::apiResource('email-templates', EmailTemplateController::class);
             // Automation Rules (BE-23)
+            Route::apiResource('automation-rules', AutomationRuleController::class);
+            Route::apiResource('automation-rules/{rule}/actions', AutomationActionController::class)->except(['show']);
             // Discord (BE-24)
             Route::patch('inboxes/{inbox}/discord', [DiscordHookController::class, 'update'])->name('inboxes.discord');
             Route::post('discord-log', [DiscordLogController::class, 'store'])->name('discord-log.store');

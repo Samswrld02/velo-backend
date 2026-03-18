@@ -9,12 +9,14 @@ use App\Models\CrmPipeline;
 use App\Models\EmailBlockPattern;
 use App\Models\EmailTemplate;
 use App\Models\Inbox;
+use App\Models\InboxAutomationRule;
 use App\Models\Notification;
 use App\Models\Organization;
 use App\Models\Ticket;
 use App\Models\TicketTag;
 use App\Models\User;
 use App\Observers\TicketNumberObserver;
+use App\Policies\AutomationRulePolicy;
 use App\Policies\ContactPolicy;
 use App\Policies\CrmActivityPolicy;
 use App\Policies\CrmDealPolicy;
@@ -71,5 +73,6 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(CrmActivity::class, CrmActivityPolicy::class);
         Gate::policy(EmailBlockPattern::class, EmailBlockPatternPolicy::class);
         Gate::policy(EmailTemplate::class, EmailTemplatePolicy::class);
+        Gate::policy(InboxAutomationRule::class, AutomationRulePolicy::class);
     }
 }

@@ -10,6 +10,8 @@ class AutomationExecutionLog extends Model
 {
     use HasUuids;
 
+    protected $table = 'automation_execution_log';
+
     public $timestamps = false;
 
     /**

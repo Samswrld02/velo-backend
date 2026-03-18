@@ -12,6 +12,7 @@ use App\Http\Requests\Ticket\StoreTicketRequest;
 use App\Http\Requests\Ticket\UpdateTicketRequest;
 use App\Http\Resources\TicketCollection;
 use App\Http\Resources\TicketResource;
+use App\Jobs\ExecuteAutomationRulesJob;
 use App\Models\ActivityLog;
 use App\Models\Contact;
 use App\Models\Inbox;
@@ -146,6 +147,9 @@ class TicketController extends Controller
 
         $changes = $this->detectChanges($ticket, $validated);
 
+        $originalStatus = $ticket->status->value;
+        $originalPriority = $ticket->priority->value;
+
         if (isset($validated['status'])) {
             $newStatus = TicketStatus::from($validated['status']);
             $validated = array_merge($validated, $this->statusTimestamps($newStatus, $ticket));
@@ -166,6 +170,20 @@ class TicketController extends Controller
         }
 
         TicketUpdated::dispatch($ticket->id, $ticket->organization_id, 'updated');
+
+        // Dispatch automation rules for status and priority changes.
+        // Note: ticket_on_hold is accepted as a valid rule event_type but never dispatched
+        // because there is no TicketStatus::OnHold enum value. Rules with this event type
+        // will silently never fire until a future ticket adds the on_hold status.
+        if (isset($validated['status']) && $validated['status'] !== $originalStatus) {
+            if ($ticket->status === TicketStatus::Closed) {
+                ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'ticket_closed', $ticket->id);
+            }
+        }
+
+        if (isset($validated['priority']) && $validated['priority'] !== $originalPriority) {
+            ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'priority_changed', $ticket->id);
+        }
 
         $ticket->load(['requester', 'assignees', 'inbox'])->loadCount('messages');
 
