@@ -20,7 +20,7 @@ class UpdateEmailTemplateRequest extends FormRequest
             'name' => ['sometimes', 'string', 'max:255'],
             'subject' => ['sometimes', 'string', 'max:255'],
             'body_html' => ['sometimes', 'string'],
-            'body_text' => ['nullable', 'string'],
+            'body_text' => ['sometimes', 'nullable', 'string'],
             'available_variables' => ['sometimes', 'array'],
             'available_variables.*' => ['string'],
         ];

@@ -38,4 +38,17 @@ class EmailTemplate extends Model
     {
         return $this->belongsTo(Organization::class);
     }
+
+    /**
+     * Override route model binding to bypass BelongsToOrganization scope.
+     *
+     * Global templates (organization_id = null) are filtered out by the global
+     * scope during SubstituteBindings middleware, which runs before the org
+     * middleware binds current_organization_id. The controller's
+     * ensureOrganizationScope() handles access control instead.
+     */
+    public function resolveRouteBinding($value, $field = null): ?self
+    {
+        return static::withoutGlobalScopes()->where($field ?? $this->getRouteKeyName(), $value)->first();
+    }
 }
