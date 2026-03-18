@@ -17,6 +17,7 @@ use App\Models\Notification;
 use App\Models\Organization;
 use App\Models\Ticket;
 use App\Models\TicketMessage;
+use App\Services\EmailBlockPatternService;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 
@@ -66,7 +67,7 @@ test('creates ticket with correct fields for new inbound email', function () {
     $inbox = createPostmarkInbox();
     $payload = fakePostmarkPayload();
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     $ticket = Ticket::withoutGlobalScopes()->first();
     expect($ticket)->not->toBeNull();
@@ -82,7 +83,7 @@ test('creates initial ticket message with correct fields', function () {
     createPostmarkInbox();
     $payload = fakePostmarkPayload(['MessageID' => 'test-msg-123@mail.example.com']);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     $message = TicketMessage::where('gmail_message_id', 'test-msg-123@mail.example.com')->first();
     expect($message)->not->toBeNull();
@@ -96,7 +97,7 @@ test('creates new_ticket notification for new ticket', function () {
     createPostmarkInbox();
     $payload = fakePostmarkPayload();
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     expect(Notification::count())->toBe(1);
     $notification = Notification::first();
@@ -108,7 +109,7 @@ test('dispatches TicketUpdated event with created action', function () {
     createPostmarkInbox();
     $payload = fakePostmarkPayload();
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     Event::assertDispatched(TicketUpdated::class, function ($event) {
         return $event->action === 'created';
@@ -119,7 +120,7 @@ test('dispatches MessageCreated event for new ticket', function () {
     createPostmarkInbox();
     $payload = fakePostmarkPayload();
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     Event::assertDispatched(MessageCreated::class);
 });
@@ -128,7 +129,7 @@ test('dispatches ExecuteAutomationRulesJob with ticket_created', function () {
     $inbox = createPostmarkInbox();
     $payload = fakePostmarkPayload();
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     Queue::assertPushed(ExecuteAutomationRulesJob::class, function ($job) use ($inbox) {
         return $job->inboxId === $inbox->id && $job->eventType === 'ticket_created';
@@ -145,7 +146,7 @@ test('dispatches SendDiscordLogJob when discord_log_webhook_url is set', functio
 
     $payload = fakePostmarkPayload();
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     Queue::assertPushed(SendDiscordLogJob::class, function ($job) use ($inbox) {
         return $job->inboxId === $inbox->id && $job->eventType === 'ticket_created';
@@ -156,7 +157,7 @@ test('does NOT dispatch SendDiscordLogJob when no webhook', function () {
     createPostmarkInbox();
     $payload = fakePostmarkPayload();
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     Queue::assertNotPushed(SendDiscordLogJob::class);
 });
@@ -167,7 +168,7 @@ test('strips Re: prefix from new ticket subject', function () {
     createPostmarkInbox();
     $payload = fakePostmarkPayload(['Subject' => 'Re: Hulp nodig']);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     $ticket = Ticket::withoutGlobalScopes()->first();
     expect($ticket->subject)->toBe('Hulp nodig');
@@ -177,7 +178,7 @@ test('strips Fwd: prefix from new ticket subject', function () {
     createPostmarkInbox();
     $payload = fakePostmarkPayload(['Subject' => 'Fwd: Doorgestuurd bericht']);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     $ticket = Ticket::withoutGlobalScopes()->first();
     expect($ticket->subject)->toBe('Doorgestuurd bericht');
@@ -187,7 +188,7 @@ test('strips FW: prefix from new ticket subject', function () {
     createPostmarkInbox();
     $payload = fakePostmarkPayload(['Subject' => 'FW: Doorgestuurd bericht']);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     $ticket = Ticket::withoutGlobalScopes()->first();
     expect($ticket->subject)->toBe('Doorgestuurd bericht');
@@ -197,7 +198,7 @@ test('defaults to (geen onderwerp) when subject is empty', function () {
     createPostmarkInbox();
     $payload = fakePostmarkPayload(['Subject' => '']);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     $ticket = Ticket::withoutGlobalScopes()->first();
     expect($ticket->subject)->toBe('(geen onderwerp)');
@@ -225,7 +226,7 @@ test('threads reply into existing ticket via [Ticket #XXXX] in subject', functio
         'FromName' => 'Jan de Vries',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
     expect(TicketMessage::where('ticket_id', $ticket->id)->count())->toBe(1);
@@ -251,7 +252,7 @@ test('handles Fwd: Re: [Ticket #XXXX] subject pattern', function () {
         'FromName' => 'Jan de Vries',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
     expect(TicketMessage::where('ticket_id', $ticket->id)->count())->toBe(1);
@@ -263,7 +264,7 @@ test('creates new ticket when [Ticket #XXXX] references nonexistent ticket', fun
         'Subject' => 'Re: [Ticket #99999] Verwijderd ticket',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
 });
@@ -287,7 +288,7 @@ test('dispatches message_added automation for reply to existing ticket', functio
         'From' => 'jan@example.com',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     Queue::assertPushed(ExecuteAutomationRulesJob::class, function ($job) {
         return $job->eventType === 'message_added';
@@ -313,7 +314,7 @@ test('dispatches TicketUpdated with updated action for reply', function () {
         'From' => 'jan@example.com',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     Event::assertDispatched(TicketUpdated::class, function ($event) {
         return $event->action === 'updated';
@@ -343,7 +344,7 @@ test('reopens closed ticket on reply', function () {
         'From' => 'jan@example.com',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     $ticket->refresh();
     expect($ticket->status)->toBe(TicketStatus::New);
@@ -361,7 +362,7 @@ test('creates new contact for unknown sender', function () {
         'FromName' => 'Nieuw Persoon',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     expect(Contact::withoutGlobalScopes()
         ->where('email', 'nieuw@example.com')
@@ -384,7 +385,7 @@ test('reuses existing contact for known sender', function () {
         'FromName' => 'Jan',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     expect(Contact::withoutGlobalScopes()->where('email', 'jan@example.com')->count())->toBe(1);
 });
@@ -403,7 +404,7 @@ test('inherits contact priority for new tickets', function () {
         'From' => 'jan@example.com',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     $ticket = Ticket::withoutGlobalScopes()->first();
     expect($ticket->priority)->toBe(TicketPriority::High);
@@ -424,7 +425,7 @@ test('skips email from flagged contact', function () {
         'From' => 'flagged@example.com',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
     expect(TicketMessage::count())->toBe(0);
@@ -435,7 +436,7 @@ test('skips email when inbox not found', function () {
         'OriginalRecipient' => 'unknown@nonexistent.com',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
 });
@@ -451,7 +452,7 @@ test('skips email when inbox is inactive', function () {
 
     $payload = fakePostmarkPayload();
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
 });
@@ -461,7 +462,7 @@ test('skips email with invalid From address', function () {
 
     $payload = fakePostmarkPayload(['From' => 'not-an-email']);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
 });
@@ -495,7 +496,7 @@ test('skips duplicate email by MessageID', function () {
         'MessageID' => 'duplicate-msg-id@mail.example.com',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     expect(TicketMessage::where('gmail_message_id', 'duplicate-msg-id@mail.example.com')->count())->toBe(1);
 });
@@ -517,7 +518,7 @@ test('skips email when contains block pattern matches', function () {
         'Subject' => 'This has spam-keyword in it',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
 });
@@ -535,7 +536,7 @@ test('skips email when starts_with block pattern matches', function () {
 
     $payload = fakePostmarkPayload();
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
 });
@@ -563,7 +564,7 @@ test('skips email when exact block pattern matches', function () {
     $payload['Subject'] = 'Hulp nodig met mijn bestelling';
     $payload['HtmlBody'] = '<p>Ik heb een probleem.</p>';
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     // Exact match on lowercased fromEmail\nsubject\nstrip_tags(body)
     // The isBlocked builds: "jan@example.com\nhulp nodig met mijn bestelling\nik heb een probleem."
@@ -586,7 +587,7 @@ test('skips email when regex block pattern matches', function () {
         'FromName' => 'No Reply',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
 });
@@ -606,7 +607,7 @@ test('does not skip when block pattern is inactive', function () {
         'Subject' => 'This has spam-keyword in it',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
 });
@@ -621,7 +622,7 @@ test('prefers HtmlBody over TextBody', function () {
         'TextBody' => 'Plain text content',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     $message = TicketMessage::first();
     expect($message->body)->toBe('<p>HTML content</p>');
@@ -635,7 +636,7 @@ test('falls back to TextBody when no HtmlBody', function () {
         'TextBody' => "Line one\nLine two",
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     $message = TicketMessage::first();
     expect($message->body)->toContain('Line one');
@@ -650,7 +651,7 @@ test('handles empty body', function () {
         'TextBody' => null,
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     $ticket = Ticket::withoutGlobalScopes()->first();
     expect($ticket)->not->toBeNull();
@@ -673,7 +674,7 @@ test('uses OriginalRecipient for inbox lookup', function () {
         'OriginalRecipient' => 'real-inbox@example.com',
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     $ticket = Ticket::withoutGlobalScopes()->first();
     expect($ticket)->not->toBeNull();
@@ -704,7 +705,7 @@ test('does not match ticket number from another organization', function () {
         'Subject' => "Re: [Ticket #{$org2Ticket->ticket_number}] Cross-org test",
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     // Should create a new ticket in org1, not thread into org2's ticket
     expect(Ticket::withoutGlobalScopes()->where('organization_id', $org1->id)->count())->toBe(1);
@@ -721,7 +722,7 @@ test('sets message created_at from email Date', function () {
         'Date' => $specificDate->toRfc2822String(),
     ]);
 
-    (new HandlePostmarkInboundJob($payload))->handle();
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class));
 
     $message = TicketMessage::first();
     expect($message->created_at->getTimestamp())->toBe($specificDate->getTimestamp());

@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\V1\CrmActivityController;
 use App\Http\Controllers\Api\V1\CrmDealController;
 use App\Http\Controllers\Api\V1\CrmPipelineController;
 use App\Http\Controllers\Api\V1\CrmPipelineStageController;
+use App\Http\Controllers\Api\V1\EmailBlockPatternController;
 use App\Http\Controllers\Api\V1\GmailOAuthController;
 use App\Http\Controllers\Api\V1\InboxController;
 use App\Http\Controllers\Api\V1\InboxUserController;
@@ -80,6 +81,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::patch('/profiles/{user}', [ProfileController::class, 'update'])->name('profiles.update');
             // Gmail OAuth (BE-14)
             Route::post('gmail/oauth/exchange', [GmailOAuthController::class, 'exchange'])->name('gmail.oauth.exchange');
+            // Email Block Patterns (BE-18)
+            Route::apiResource('email-block-patterns', EmailBlockPatternController::class);
             // Email Templates (BE-22)
             // Automation Rules (BE-23)
             // Discord (BE-24)
