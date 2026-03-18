@@ -2,13 +2,16 @@
 
 namespace App\Models;
 
+use Database\Factories\InboxAutomationActionFactory;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class InboxAutomationAction extends Model
 {
-    use HasUuids;
+    /** @use HasFactory<InboxAutomationActionFactory> */
+    use HasFactory, HasUuids;
 
     public $timestamps = false;
 
@@ -39,6 +42,7 @@ class InboxAutomationAction extends Model
     {
         return [
             'action_config' => 'array',
+            'created_at' => 'datetime',
         ];
     }
 
