@@ -13,13 +13,13 @@ use App\Events\TicketUpdated;
 use App\Models\Contact;
 use App\Models\CronExecutionLog;
 use App\Models\CronJob;
-use App\Models\EmailBlockPattern;
 use App\Models\Inbox;
 use App\Models\Notification;
 use App\Models\Organization;
 use App\Models\Ticket;
 use App\Models\TicketMessage;
 use App\Models\TrelloEmailCommand;
+use App\Services\EmailBlockPatternService;
 use App\Services\GmailService;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
@@ -41,7 +41,7 @@ class SyncGmailInboxJob implements ShouldQueue
         public readonly ?string $inboxId = null,
     ) {}
 
-    public function handle(GmailService $gmailService): void
+    public function handle(GmailService $gmailService, EmailBlockPatternService $blockPatternService): void
     {
         $cronJob = CronJob::where('function_name', 'gmail_sync')->first();
         $executionLog = null;
@@ -117,7 +117,7 @@ class SyncGmailInboxJob implements ShouldQueue
 
         foreach ($messages as $message) {
             try {
-                if ($this->processMessage($message, $inbox, $accessToken, $gmailService)) {
+                if ($this->processMessage($message, $inbox, $accessToken, $gmailService, $blockPatternService)) {
                     $processedCount++;
                 }
             } catch (\Throwable $e) {
@@ -144,6 +144,7 @@ class SyncGmailInboxJob implements ShouldQueue
         Inbox $inbox,
         string $accessToken,
         GmailService $gmailService,
+        EmailBlockPatternService $blockPatternService,
     ): bool {
         $gmailMessageId = $message['id'];
         $threadId = $message['threadId'] ?? null;
@@ -219,7 +220,7 @@ class SyncGmailInboxJob implements ShouldQueue
         }
 
         // Check email block patterns
-        if ($this->isBlocked($inbox->organization_id, $fromEmail, $subject, $body)) {
+        if ($blockPatternService->isBlocked($inbox->organization_id, $fromEmail, $subject, $body)) {
             return false;
         }
 
@@ -299,35 +300,6 @@ class SyncGmailInboxJob implements ShouldQueue
         $this->processTrelloCommands($contact, $ticket, $inbox, $subject, $body);
 
         return true;
-    }
-
-    /**
-     * Check if the email should be blocked by any active block pattern.
-     */
-    private function isBlocked(string $organizationId, string $fromEmail, string $subject, string $body): bool
-    {
-        $patterns = EmailBlockPattern::withoutGlobalScopes()
-            ->where('organization_id', $organizationId)
-            ->where('is_active', true)
-            ->get();
-
-        if ($patterns->isEmpty()) {
-            return false;
-        }
-
-        $textToCheck = mb_strtolower($fromEmail."\n".$subject."\n".strip_tags($body));
-
-        return $patterns->contains(function (EmailBlockPattern $pattern) use ($textToCheck, $fromEmail, $subject, $body): bool {
-            $lowerPattern = mb_strtolower($pattern->pattern);
-
-            return match ($pattern->match_type) {
-                'contains' => str_contains($textToCheck, $lowerPattern),
-                'starts_with' => str_starts_with($textToCheck, $lowerPattern),
-                'exact' => $textToCheck === $lowerPattern,
-                'regex' => (bool) @preg_match('/'.str_replace('/', '\/', $pattern->pattern).'/i', $fromEmail."\n".$subject."\n".$body),
-                default => false,
-            };
-        });
     }
 
     /**
