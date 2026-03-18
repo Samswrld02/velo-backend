@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\V1\CrmPipelineController;
 use App\Http\Controllers\Api\V1\CrmPipelineStageController;
 use App\Http\Controllers\Api\V1\DashboardController;
 use App\Http\Controllers\Api\V1\EmailBlockPatternController;
+use App\Http\Controllers\Api\V1\EmailTemplateController;
 use App\Http\Controllers\Api\V1\GmailOAuthController;
 use App\Http\Controllers\Api\V1\InboxController;
 use App\Http\Controllers\Api\V1\InboxUserController;
@@ -85,6 +86,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             // Email Block Patterns (BE-18)
             Route::apiResource('email-block-patterns', EmailBlockPatternController::class);
             // Email Templates (BE-22)
+            Route::apiResource('email-templates', EmailTemplateController::class);
             // Automation Rules (BE-23)
             // Discord (BE-24)
             // Trello (BE-25)
