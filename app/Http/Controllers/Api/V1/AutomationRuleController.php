@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Automation\StoreAutomationRuleRequest;
 use App\Http\Requests\Automation\UpdateAutomationRuleRequest;
 use App\Http\Resources\AutomationRuleResource;
+use App\Models\Inbox;
 use App\Models\InboxAutomationRule;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
@@ -25,7 +26,17 @@ class AutomationRuleController extends Controller
         })->with('actions');
 
         if ($request->has('filter.inbox_id')) {
-            $query->where('inbox_id', $request->input('filter.inbox_id'));
+            $inboxId = $request->input('filter.inbox_id');
+            $inboxExists = Inbox::withoutGlobalScopes()
+                ->where('id', $inboxId)
+                ->where('organization_id', $orgId)
+                ->exists();
+
+            if (! $inboxExists) {
+                return response()->json(['message' => 'De opgegeven inbox behoort niet tot deze organisatie.'], 422);
+            }
+
+            $query->where('inbox_id', $inboxId);
         }
 
         $rules = $query->get();

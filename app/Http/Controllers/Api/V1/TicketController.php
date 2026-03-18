@@ -171,7 +171,10 @@ class TicketController extends Controller
 
         TicketUpdated::dispatch($ticket->id, $ticket->organization_id, 'updated');
 
-        // Dispatch automation rules for status and priority changes
+        // Dispatch automation rules for status and priority changes.
+        // Note: ticket_on_hold is accepted as a valid rule event_type but never dispatched
+        // because there is no TicketStatus::OnHold enum value. Rules with this event type
+        // will silently never fire until a future ticket adds the on_hold status.
         if (isset($validated['status']) && $validated['status'] !== $originalStatus) {
             if ($ticket->status === TicketStatus::Closed) {
                 ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'ticket_closed', $ticket->id);

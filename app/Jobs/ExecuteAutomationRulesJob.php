@@ -62,6 +62,7 @@ class ExecuteAutomationRulesJob implements ShouldQueue
                         'action_details' => [],
                         'status' => 'failed',
                         'error_message' => $e->getMessage(),
+                        'executed_at' => now(),
                     ]);
                 }
             }
@@ -90,6 +91,7 @@ class ExecuteAutomationRulesJob implements ShouldQueue
             'organization_name' => $ticket->inbox?->organization?->name ?? '',
         ];
 
+        $config = $action->action_config ?? [];
         $subject = '';
         $htmlBody = '';
 
@@ -103,17 +105,14 @@ class ExecuteAutomationRulesJob implements ShouldQueue
         }
 
         if (empty($subject)) {
-            $config = $action->action_config ?? [];
             $subject = $config['subject'] ?? "Ticket #{$ticket->ticket_number} - {$ticket->subject}";
             $subject = $templateService->substitute($subject, $variables);
         }
 
         if (empty($htmlBody)) {
-            $config = $action->action_config ?? [];
             $htmlBody = $templateService->substitute($config['body'] ?? '', $variables);
         }
 
-        $config = $action->action_config ?? [];
         $to = $config['to_email'] ?? $ticket->requester?->email ?? '';
         $from = $config['from_email'] ?? $ticket->inbox?->email_address ?? 'noreply@example.com';
 
@@ -137,6 +136,7 @@ class ExecuteAutomationRulesJob implements ShouldQueue
             ],
             'status' => 'success',
             'error_message' => null,
+            'executed_at' => now(),
         ]);
     }
 }

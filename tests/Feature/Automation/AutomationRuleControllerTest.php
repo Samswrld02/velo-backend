@@ -66,6 +66,16 @@ test('index filters by inbox_id', function (): void {
         ->assertJsonCount(1);
 });
 
+test('index returns 422 for filter inbox_id from other org', function (): void {
+    $otherOrg = Organization::factory()->create();
+    $otherInbox = Inbox::factory()->create(['organization_id' => $otherOrg->id]);
+
+    $this->actingAs($this->user)
+        ->getJson("/api/v1/automation-rules?filter[inbox_id]={$otherInbox->id}", ['X-Organization-Id' => $this->org->id])
+        ->assertUnprocessable()
+        ->assertJsonPath('message', 'De opgegeven inbox behoort niet tot deze organisatie.');
+});
+
 test('show returns rule with actions', function (): void {
     $rule = InboxAutomationRule::factory()->create(['inbox_id' => $this->inbox->id]);
     InboxAutomationAction::factory()->create(['rule_id' => $rule->id, 'order_index' => 0]);

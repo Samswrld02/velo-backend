@@ -18,7 +18,7 @@ class StoreAutomationActionRequest extends FormRequest
         return [
             'action_type' => ['required', Rule::in(['send_email'])],
             'action_config' => ['required', 'array'],
-            'action_config.to_email' => ['required_if:action_type,send_email', 'nullable', 'email'],
+            'action_config.to_email' => ['required_if:action_type,send_email', 'email'],
             'action_config.from_email' => ['nullable', 'email'],
             'action_config.subject' => ['nullable', 'string', 'max:255'],
             'template_id' => ['nullable', 'uuid', Rule::exists('email_templates', 'id')],

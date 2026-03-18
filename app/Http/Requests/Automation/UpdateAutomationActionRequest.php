@@ -18,7 +18,7 @@ class UpdateAutomationActionRequest extends FormRequest
         return [
             'action_type' => ['sometimes', Rule::in(['send_email'])],
             'action_config' => ['sometimes', 'array'],
-            'action_config.to_email' => ['nullable', 'email'],
+            'action_config.to_email' => ['sometimes', 'email'],
             'action_config.from_email' => ['nullable', 'email'],
             'action_config.subject' => ['nullable', 'string', 'max:255'],
             'template_id' => ['sometimes', 'nullable', 'uuid', Rule::exists('email_templates', 'id')],

@@ -211,6 +211,7 @@ test('logs success to automation_execution_log', function (): void {
     expect($log->action_type)->toBe('send_email');
     expect($log->status)->toBe('success');
     expect($log->error_message)->toBeNull();
+    expect($log->executed_at)->not->toBeNull();
     expect($log->action_details['to'])->toBe('notify@example.com');
     expect($log->action_details['message_id'])->toBe('test-msg-id');
 });
@@ -255,10 +256,12 @@ test('logs failure and continues on error', function (): void {
 
     $this->assertDatabaseCount('automation_execution_log', 2);
 
-    $logs = AutomationExecutionLog::orderBy('executed_at')->get();
+    $logs = AutomationExecutionLog::orderBy('id')->get();
     expect($logs[0]->status)->toBe('failed');
     expect($logs[0]->error_message)->toContain('Postmark verzending mislukt');
+    expect($logs[0]->executed_at)->not->toBeNull();
     expect($logs[1]->status)->toBe('success');
+    expect($logs[1]->executed_at)->not->toBeNull();
 });
 
 test('executes multiple actions in order_index order', function (): void {
@@ -281,7 +284,7 @@ test('executes multiple actions in order_index order', function (): void {
 
     runAutomationJob($this->inbox->id, 'ticket_created', $this->ticket->id);
 
-    $logs = AutomationExecutionLog::orderBy('executed_at')->get();
+    $logs = AutomationExecutionLog::orderBy('id')->get();
     expect($logs)->toHaveCount(2);
     expect($logs[0]->action_details['to'])->toBe('first@example.com');
     expect($logs[1]->action_details['to'])->toBe('second@example.com');
