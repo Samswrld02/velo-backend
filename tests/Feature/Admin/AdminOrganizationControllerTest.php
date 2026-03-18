@@ -1,8 +1,11 @@
 <?php
 
 use App\Enums\AppRole;
+use App\Models\Contact;
+use App\Models\Inbox;
 use App\Models\Organization;
 use App\Models\OrganizationUser;
+use App\Models\Ticket;
 use App\Models\User;
 use App\Models\UserRole;
 use Illuminate\Http\UploadedFile;
@@ -177,9 +180,28 @@ test('destroy returns 422 when organization has users', function () {
         ->deleteJson("/api/v1/admin/organizations/{$this->org->id}", [], $this->headers);
 
     $response->assertStatus(422)
-        ->assertJsonPath('message', 'Organisatie kan niet worden verwijderd omdat er nog gebruikers aan zijn gekoppeld.');
+        ->assertJsonPath('message', 'Organisatie kan niet worden verwijderd omdat er nog gebruikers of tickets aan zijn gekoppeld.');
 
     $this->assertDatabaseHas('organizations', ['id' => $this->org->id]);
+});
+
+test('destroy returns 422 when organization has tickets', function () {
+    $emptyOrg = Organization::factory()->create();
+    $inbox = Inbox::factory()->create(['organization_id' => $emptyOrg->id]);
+    $contact = Contact::factory()->create(['organization_id' => $emptyOrg->id]);
+    Ticket::factory()->create([
+        'organization_id' => $emptyOrg->id,
+        'inbox_id' => $inbox->id,
+        'requester_id' => $contact->id,
+    ]);
+
+    $response = $this->actingAs($this->admin)
+        ->deleteJson("/api/v1/admin/organizations/{$emptyOrg->id}", [], $this->headers);
+
+    $response->assertStatus(422)
+        ->assertJsonPath('message', 'Organisatie kan niet worden verwijderd omdat er nog gebruikers of tickets aan zijn gekoppeld.');
+
+    $this->assertDatabaseHas('organizations', ['id' => $emptyOrg->id]);
 });
 
 test('destroy writes security audit log', function () {

@@ -213,6 +213,18 @@ test('update deactivates user via active false', function () {
     ]);
 });
 
+test('update prevents admin from deactivating themselves', function () {
+    $response = $this->actingAs($this->admin)
+        ->putJson("/api/v1/admin/users/{$this->admin->id}", [
+            'active' => false,
+        ], $this->headers);
+
+    $response->assertStatus(422)
+        ->assertJsonPath('message', 'U kunt uw eigen account niet deactiveren.');
+
+    expect($this->admin->fresh()->active)->toBeTrue();
+});
+
 test('update writes security audit log', function () {
     $this->actingAs($this->admin)
         ->putJson("/api/v1/admin/users/{$this->regularUser->id}", [

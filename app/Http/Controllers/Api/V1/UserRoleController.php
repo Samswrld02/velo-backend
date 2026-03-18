@@ -15,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 
 class UserRoleController extends Controller
 {
@@ -23,6 +24,8 @@ class UserRoleController extends Controller
      */
     public function index(Request $request): AnonymousResourceCollection
     {
+        $this->authorize('viewAny', User::class);
+
         $users = User::query()
             ->with('roles')
             ->orderBy('name')
@@ -36,12 +39,14 @@ class UserRoleController extends Controller
      */
     public function store(StoreUserRequest $request): JsonResponse
     {
+        $this->authorize('create', User::class);
+
         $validated = $request->validated();
 
         $user = User::create([
             'name' => $validated['name'],
             'email' => $validated['email'],
-            'password' => $validated['password'],
+            'password' => Hash::make($validated['password']),
             'active' => true,
         ]);
 
@@ -70,9 +75,18 @@ class UserRoleController extends Controller
     /**
      * Update a user's profile, role, or active status.
      */
-    public function update(UpdateUserRequest $request, User $user): UserResource
+    public function update(UpdateUserRequest $request, User $user): UserResource|JsonResponse
     {
+        $this->authorize('update', $user);
+
         $validated = $request->validated();
+
+        // Prevent admin from deactivating themselves
+        if (array_key_exists('active', $validated) && ! $validated['active'] && $request->user()->id === $user->id) {
+            return response()->json([
+                'message' => 'U kunt uw eigen account niet deactiveren.',
+            ], 422);
+        }
 
         DB::transaction(function () use ($user, $validated, $request): void {
             // Update profile fields
@@ -107,17 +121,15 @@ class UserRoleController extends Controller
                     ]);
                 }
             }
+
+            $this->logAdminAction(
+                $request,
+                'admin.user.updated',
+                'user',
+                $user->id,
+                ['changes' => array_keys($validated)],
+            );
         });
-
-        $this->logAdminAction(
-            $request,
-            'admin.user.updated',
-            'user',
-            $user->id,
-            ['changes' => array_keys($validated)],
-        );
-
-        $user->load('roles');
 
         return new UserResource($user->fresh()->load('roles'));
     }
@@ -127,6 +139,8 @@ class UserRoleController extends Controller
      */
     public function destroy(Request $request, User $user): Response|JsonResponse
     {
+        $this->authorize('delete', $user);
+
         if ($request->user()->id === $user->id) {
             return response()->json([
                 'message' => 'U kunt uw eigen account niet deactiveren.',

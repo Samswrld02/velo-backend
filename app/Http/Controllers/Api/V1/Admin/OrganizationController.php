@@ -10,6 +10,7 @@ use App\Http\Resources\OrganizationResource;
 use App\Models\Organization;
 use App\Models\OrganizationUser;
 use App\Models\SecurityAuditLog;
+use App\Models\Ticket;
 use App\Models\User;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
@@ -104,10 +105,11 @@ class OrganizationController extends Controller
         $this->authorize('delete', $organization);
 
         $hasUsers = OrganizationUser::where('organization_id', $organization->id)->exists();
+        $hasTickets = Ticket::withoutGlobalScopes()->where('organization_id', $organization->id)->exists();
 
-        if ($hasUsers) {
+        if ($hasUsers || $hasTickets) {
             return response()->json([
-                'message' => 'Organisatie kan niet worden verwijderd omdat er nog gebruikers aan zijn gekoppeld.',
+                'message' => 'Organisatie kan niet worden verwijderd omdat er nog gebruikers of tickets aan zijn gekoppeld.',
             ], 422);
         }
 
