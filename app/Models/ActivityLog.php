@@ -44,6 +44,7 @@ class ActivityLog extends Model
     {
         return [
             'details' => 'array',
+            'created_at' => 'datetime',
         ];
     }
 
