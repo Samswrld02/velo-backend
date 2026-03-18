@@ -22,6 +22,7 @@ use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\OrganizationController;
 use App\Http\Controllers\Api\V1\PostmarkInboundController;
 use App\Http\Controllers\Api\V1\ProfileController;
+use App\Http\Controllers\Api\V1\SlaPolicyController;
 use App\Http\Controllers\Api\V1\TicketAssigneeController;
 use App\Http\Controllers\Api\V1\TicketController;
 use App\Http\Controllers\Api\V1\TicketMessageController;
@@ -94,6 +95,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::apiResource('email-block-patterns', EmailBlockPatternController::class);
             // Email Templates (BE-22)
             Route::apiResource('email-templates', EmailTemplateController::class);
+            // SLA Policies (BE-29)
+            Route::apiResource('sla-policies', SlaPolicyController::class);
             // Automation Rules (BE-23)
             Route::apiResource('automation-rules', AutomationRuleController::class);
             Route::apiResource('automation-rules/{rule}/actions', AutomationActionController::class)->except(['show']);

@@ -16,6 +16,7 @@ use App\Models\Notification;
 use App\Models\Ticket;
 use App\Models\TicketMessage;
 use App\Services\EmailBlockPatternService;
+use App\Services\SlaService;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -38,7 +39,7 @@ class HandlePostmarkInboundJob implements ShouldQueue
         public readonly array $payload,
     ) {}
 
-    public function handle(EmailBlockPatternService $blockPatternService): void
+    public function handle(EmailBlockPatternService $blockPatternService, SlaService $slaService): void
     {
         $fromEmail = $this->extractEmail($this->payload['From'] ?? '');
         $fromName = mb_substr($this->payload['FromName'] ?? $fromEmail, 0, 100);
@@ -120,7 +121,7 @@ class HandlePostmarkInboundJob implements ShouldQueue
         if ($existingTicket) {
             $this->addMessageToExistingTicket($existingTicket, $contact, $inbox, $body, $postmarkMessageId, $emailDate);
         } else {
-            $this->createNewTicket($inbox, $contact, $subject, $body, $postmarkMessageId, $emailDate, $fromName);
+            $this->createNewTicket($inbox, $contact, $subject, $body, $postmarkMessageId, $emailDate, $fromName, $slaService);
         }
     }
 
@@ -166,6 +167,7 @@ class HandlePostmarkInboundJob implements ShouldQueue
         ?string $postmarkMessageId,
         Carbon $emailDate,
         string $fromName,
+        SlaService $slaService,
     ): void {
         // Strip Re:/Fwd:/FW:/AW:/Antw: prefixes
         $cleanSubject = trim(preg_replace('/^(Re:|Fwd:|FW:|AW:|Antw:)\s*/i', '', $subject));
@@ -186,6 +188,8 @@ class HandlePostmarkInboundJob implements ShouldQueue
         ]);
 
         TicketUpdated::dispatch($ticket->id, $inbox->organization_id, 'created');
+
+        $slaService->calculateDeadline($ticket);
 
         $message = new TicketMessage([
             'ticket_id' => $ticket->id,

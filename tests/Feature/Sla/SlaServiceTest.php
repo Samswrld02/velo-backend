@@ -1,0 +1,143 @@
+<?php
+
+use App\Enums\TicketPriority;
+use App\Models\Organization;
+use App\Models\SlaPolicy;
+use App\Models\Ticket;
+use App\Services\SlaService;
+
+beforeEach(function () {
+    $this->service = new SlaService;
+    $this->org = Organization::factory()->create();
+});
+
+test('sets sla_deadline based on active policy resolution_time_hours', function () {
+    SlaPolicy::factory()->create([
+        'organization_id' => $this->org->id,
+        'resolution_time_hours' => 48,
+        'is_active' => true,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Normal,
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->sla_deadline)->not->toBeNull();
+    expect((int) $ticket->created_at->diffInHours($ticket->sla_deadline))->toBe(48);
+});
+
+test('uses priority override when available', function () {
+    SlaPolicy::factory()->withPriorityOverrides()->create([
+        'organization_id' => $this->org->id,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Critical,
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->sla_deadline)->not->toBeNull();
+    expect((int) $ticket->created_at->diffInHours($ticket->sla_deadline))->toBe(4);
+});
+
+test('falls back to base resolution hours when no override for priority', function () {
+    SlaPolicy::factory()->create([
+        'organization_id' => $this->org->id,
+        'resolution_time_hours' => 72,
+        'priority_overrides' => [
+            'critical' => ['resolution_time_hours' => 4],
+        ],
+        'is_active' => true,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Low,
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->sla_deadline)->not->toBeNull();
+    expect((int) $ticket->created_at->diffInHours($ticket->sla_deadline))->toBe(72);
+});
+
+test('does nothing when no active policy exists', function () {
+    SlaPolicy::factory()->inactive()->create([
+        'organization_id' => $this->org->id,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Normal,
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->sla_deadline)->toBeNull();
+});
+
+test('does nothing when no policy exists at all', function () {
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Normal,
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->sla_deadline)->toBeNull();
+});
+
+test('does nothing when resolution_time_hours is null', function () {
+    SlaPolicy::factory()->create([
+        'organization_id' => $this->org->id,
+        'resolution_time_hours' => null,
+        'priority_overrides' => [],
+        'is_active' => true,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Normal,
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->sla_deadline)->toBeNull();
+});
+
+test('uses correct policy for ticket organization', function () {
+    $otherOrg = Organization::factory()->create();
+
+    SlaPolicy::factory()->create([
+        'organization_id' => $otherOrg->id,
+        'resolution_time_hours' => 24,
+        'is_active' => true,
+    ]);
+
+    SlaPolicy::factory()->create([
+        'organization_id' => $this->org->id,
+        'resolution_time_hours' => 72,
+        'is_active' => true,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Normal,
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect((int) $ticket->created_at->diffInHours($ticket->sla_deadline))->toBe(72);
+});

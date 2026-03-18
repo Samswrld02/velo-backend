@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\CheckSlaDeadlinesJob;
 use App\Jobs\SyncGmailInboxJob;
 use App\Models\CronJob;
 use Illuminate\Foundation\Inspiring;
@@ -15,6 +16,7 @@ Schedule::call(function (): void {
     /** @var array<string, callable> */
     $jobMap = [
         'gmail_sync' => fn () => SyncGmailInboxJob::dispatch(),
+        'check_sla_deadlines' => fn () => CheckSlaDeadlinesJob::dispatch(),
     ];
 
     CronJob::where('is_active', true)
