@@ -10,6 +10,8 @@ class CronExecutionLog extends Model
 {
     use HasUuids;
 
+    protected $table = 'cron_execution_log';
+
     public $timestamps = false;
 
     /**

@@ -5,12 +5,17 @@ namespace App\Services;
 use App\Models\Inbox;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 class GmailService
 {
     private const TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 
+    private const GMAIL_API_BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
+
     private const REFRESH_BUFFER_MS = 300_000; // 5 minutes
+
+    private const MAX_BODY_SIZE = 5_000_000; // 5MB safety limit
 
     /**
      * Get a valid access token for the given inbox, refreshing if needed.
@@ -112,16 +117,201 @@ class GmailService
     }
 
     /**
-     * Fetch messages from Gmail API.
+     * Fetch messages from Gmail API with pagination.
      *
      * @return array<int, array<string, mixed>>
-     *
-     * @see BE-15 for full implementation
      */
     public function fetchMessages(string $accessToken, int $afterTimestampMs): array
     {
-        // BE-15: Full Gmail message fetch implementation
-        return [];
+        $afterSeconds = intdiv($afterTimestampMs, 1000);
+        $messages = [];
+        $pageToken = null;
+
+        do {
+            $params = [
+                'q' => "after:{$afterSeconds}",
+                'maxResults' => 100,
+            ];
+
+            if ($pageToken) {
+                $params['pageToken'] = $pageToken;
+            }
+
+            $response = Http::withToken($accessToken)
+                ->get(self::GMAIL_API_BASE.'/messages', $params);
+
+            if (! $response->successful()) {
+                throw new \RuntimeException('Gmail berichten ophalen mislukt: '.$response->body());
+            }
+
+            $data = $response->json();
+            $messageIds = $data['messages'] ?? [];
+
+            foreach ($messageIds as $messageRef) {
+                $fullMessage = $this->fetchFullMessage($accessToken, $messageRef['id']);
+                if ($fullMessage) {
+                    $messages[] = $fullMessage;
+                }
+            }
+
+            $pageToken = $data['nextPageToken'] ?? null;
+        } while ($pageToken);
+
+        return $messages;
+    }
+
+    /**
+     * Fetch a single full message from Gmail API.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function fetchFullMessage(string $accessToken, string $messageId): ?array
+    {
+        $response = Http::withToken($accessToken)
+            ->get(self::GMAIL_API_BASE."/messages/{$messageId}", [
+                'format' => 'full',
+            ]);
+
+        if (! $response->successful()) {
+            Log::warning("Gmail bericht ophalen mislukt: {$messageId}", [
+                'status' => $response->status(),
+            ]);
+
+            return null;
+        }
+
+        return $response->json();
+    }
+
+    /**
+     * Extract the HTML or plain-text body from a Gmail message, resolving inline images.
+     */
+    public function extractMessageBody(array $message, string $accessToken): string
+    {
+        /** @var list<string> $htmlParts */
+        $htmlParts = [];
+        /** @var list<string> $textParts */
+        $textParts = [];
+        /** @var array<string, array{mimeType: string, data: string}> $inlineImages */
+        $inlineImages = [];
+
+        $payload = $message['payload'] ?? [];
+        $this->walkPayloadParts($payload, $accessToken, $message['id'], $htmlParts, $textParts, $inlineImages);
+
+        // If no parts found, check top-level payload body
+        if (empty($htmlParts) && empty($textParts)) {
+            $bodyData = $payload['body']['data'] ?? null;
+            if ($bodyData) {
+                $decoded = $this->decodeBase64($bodyData);
+                $mimeType = $payload['mimeType'] ?? 'text/plain';
+                if (str_contains($mimeType, 'html')) {
+                    $htmlParts[] = $decoded;
+                } else {
+                    $textParts[] = $decoded;
+                }
+            }
+        }
+
+        $body = implode('', $htmlParts) ?: implode("\n", $textParts);
+
+        // Replace cid: references with data: URIs
+        foreach ($inlineImages as $contentId => $image) {
+            $dataUri = "data:{$image['mimeType']};base64,{$image['data']}";
+            $pattern = '/cid:'.preg_quote($contentId, '/').'/i';
+            $body = preg_replace($pattern, $dataUri, $body);
+        }
+
+        // 5MB safety limit
+        if (strlen($body) > self::MAX_BODY_SIZE) {
+            $body = mb_substr($body, 0, self::MAX_BODY_SIZE);
+        }
+
+        return $body ?: ($message['snippet'] ?? '');
+    }
+
+    /**
+     * Recursively walk Gmail MIME payload parts to extract content and inline images.
+     *
+     * @param  list<string>  $htmlParts
+     * @param  list<string>  $textParts
+     * @param  array<string, array{mimeType: string, data: string}>  $inlineImages
+     */
+    private function walkPayloadParts(
+        array $part,
+        string $accessToken,
+        string $messageId,
+        array &$htmlParts,
+        array &$textParts,
+        array &$inlineImages,
+    ): void {
+        $mimeType = $part['mimeType'] ?? '';
+        $headers = collect($part['headers'] ?? [])
+            ->keyBy(fn (array $h): string => strtolower($h['name']));
+
+        if ($mimeType === 'text/html') {
+            $data = $part['body']['data'] ?? null;
+            if ($data) {
+                $htmlParts[] = $this->decodeBase64($data);
+            }
+        } elseif ($mimeType === 'text/plain' && empty($htmlParts)) {
+            $data = $part['body']['data'] ?? null;
+            if ($data) {
+                $textParts[] = $this->decodeBase64($data);
+            }
+        } elseif (str_starts_with($mimeType, 'image/') && $headers->has('content-id')) {
+            $contentId = trim($headers['content-id']['value'] ?? '', '<>');
+            if ($contentId !== '') {
+                $imageData = $part['body']['data'] ?? null;
+                $attachmentId = $part['body']['attachmentId'] ?? null;
+
+                if ($imageData) {
+                    $imageData = strtr($imageData, '-_', '+/');
+                } elseif ($attachmentId) {
+                    $imageData = $this->fetchAttachment($accessToken, $messageId, $attachmentId);
+                }
+
+                if ($imageData) {
+                    $inlineImages[$contentId] = [
+                        'mimeType' => $mimeType,
+                        'data' => $imageData,
+                    ];
+                }
+            }
+        }
+
+        // Recurse into nested parts
+        foreach ($part['parts'] ?? [] as $subPart) {
+            $this->walkPayloadParts($subPart, $accessToken, $messageId, $htmlParts, $textParts, $inlineImages);
+        }
+    }
+
+    /**
+     * Fetch an attachment from Gmail API and return URL-safe base64 converted to standard base64.
+     */
+    private function fetchAttachment(string $accessToken, string $messageId, string $attachmentId): ?string
+    {
+        $response = Http::withToken($accessToken)
+            ->get(self::GMAIL_API_BASE."/messages/{$messageId}/attachments/{$attachmentId}");
+
+        if (! $response->successful()) {
+            Log::warning("Gmail bijlage ophalen mislukt: {$attachmentId}", [
+                'messageId' => $messageId,
+            ]);
+
+            return null;
+        }
+
+        $data = $response->json('data');
+
+        return $data ? strtr($data, '-_', '+/') : null;
+    }
+
+    /**
+     * Decode Gmail's URL-safe base64 encoding to UTF-8 string.
+     */
+    private function decodeBase64(string $data): string
+    {
+        return base64_decode(strtr($data, '-_', '+/'));
     }
 
     /**
