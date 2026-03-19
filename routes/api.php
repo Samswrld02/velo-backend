@@ -32,6 +32,7 @@ use App\Http\Controllers\Api\V1\TicketTagController;
 use App\Http\Controllers\Api\V1\TrelloCommandController;
 use App\Http\Controllers\Api\V1\TrelloController;
 use App\Http\Controllers\Api\V1\UserRoleController;
+use App\Http\Middleware\VerifyPostmarkWebhookSignature;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->name('api.v1.')->group(function () {
@@ -39,8 +40,9 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
     Route::post('/login', [AuthController::class, 'login'])->name('auth.login');
     Route::post('/register', [AuthController::class, 'register'])->name('auth.register');
 
-    // Public webhook — no Sanctum auth (BE-17)
+    // Public webhook — no Sanctum auth, verified by Postmark webhook token (BE-17)
     Route::post('/webhooks/postmark/inbound', [PostmarkInboundController::class, 'handle'])
+        ->middleware(VerifyPostmarkWebhookSignature::class)
         ->name('webhooks.postmark.inbound');
 
     // Authenticated routes
