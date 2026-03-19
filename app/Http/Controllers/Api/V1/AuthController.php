@@ -2,13 +2,10 @@
 
 namespace App\Http\Controllers\Api\V1;
 
-use App\Enums\AppRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
-use App\Http\Requests\Auth\RegisterRequest;
 use App\Http\Resources\UserResource;
 use App\Models\User;
-use App\Models\UserRole;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -44,22 +41,6 @@ class AuthController extends Controller
         return response()->json([
             'user' => new UserResource($user),
         ]);
-    }
-
-    public function register(RegisterRequest $request): Response
-    {
-        $user = User::create([
-            'name' => $request->validated('name'),
-            'email' => $request->validated('email'),
-            'password' => $request->validated('password'),
-        ]);
-
-        UserRole::create([
-            'user_id' => $user->id,
-            'role' => AppRole::User,
-        ]);
-
-        return response()->noContent(201);
     }
 
     public function logout(Request $request): Response
