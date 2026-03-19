@@ -27,6 +27,7 @@ class UpdateOrganizationRequest extends FormRequest
             'brand_colors.secondary' => ['sometimes', 'nullable', 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'],
             'discord_critical_role_id' => ['sometimes', 'nullable', 'string', 'max:255'],
             'default_email_template_id' => ['sometimes', 'nullable', 'uuid'],
+            'trello_api_token' => ['sometimes', 'nullable', 'string'],
         ];
     }
 }
