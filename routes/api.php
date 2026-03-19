@@ -125,9 +125,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::get('dashboard/trend', [DashboardController::class, 'trend'])->name('dashboard.trend');
             Route::get('dashboard/agent-stats', [DashboardController::class, 'agentStats'])->name('dashboard.agent-stats');
             Route::get('dashboard/activity-feed', [DashboardController::class, 'activityFeed'])->name('dashboard.activity-feed');
-            // Export (BE-28)
+            // Ticket Export (BE-28)
             Route::get('export/tickets', [ExportController::class, 'tickets'])->name('export.tickets');
-            Route::get('export/database', [ExportController::class, 'database'])->name('export.database');
 
             // Admin-only routes (BE-05: RequireAdmin middleware)
             Route::middleware('admin')->prefix('admin')->name('admin.')->group(function () {
