@@ -17,13 +17,15 @@ class VerifyPostmarkWebhookSignature
             return $next($request);
         }
 
-        $signature = $request->header('X-Postmark-Webhook-Token');
+        $signature = $request->header('X-Postmark-Signature');
 
         if (empty($signature)) {
             return response()->json(['message' => 'Missing webhook signature.'], 401);
         }
 
-        if (! hash_equals($token, $signature)) {
+        $expected = base64_encode(hash_hmac('sha256', $request->getContent(), $token, true));
+
+        if (! hash_equals($expected, $signature)) {
             return response()->json(['message' => 'Invalid webhook signature.'], 401);
         }
 
