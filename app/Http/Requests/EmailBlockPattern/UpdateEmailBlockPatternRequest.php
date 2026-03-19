@@ -30,9 +30,45 @@ class UpdateEmailBlockPatternRequest extends FormRequest
                 return;
             }
 
-            if (@preg_match('/'.str_replace('/', '\/', $value).'/i', '') === false) {
+            $delimitedPattern = '/'.str_replace('/', '\/', $value).'/i';
+
+            if (@preg_match($delimitedPattern, '') === false) {
                 $fail('Het opgegeven regex-patroon is ongeldig.');
+
+                return;
             }
+
+            $this->detectReDoS($delimitedPattern, $fail);
         };
+    }
+
+    private function detectReDoS(string $delimitedPattern, \Closure $fail): void
+    {
+        $originalLimit = ini_get('pcre.backtrack_limit');
+        ini_set('pcre.backtrack_limit', '1000');
+
+        try {
+            // Anchor the pattern to force full-string matching; unanchored patterns
+            // can partially match adversarial input without triggering backtracking.
+            $patternBody = substr($delimitedPattern, 1, strrpos($delimitedPattern, '/') - 1);
+            $anchoredPattern = '/^(?:'.$patternBody.')$/i';
+
+            $adversarialInputs = [
+                str_repeat('a', 50).'!',
+                str_repeat('a ', 25).'!',
+            ];
+
+            foreach ($adversarialInputs as $input) {
+                preg_match($anchoredPattern, $input);
+
+                if (preg_last_error() === PREG_BACKTRACK_LIMIT_ERROR) {
+                    $fail('Het opgegeven regex-patroon kan prestatieproblemen veroorzaken en is niet toegestaan.');
+
+                    return;
+                }
+            }
+        } finally {
+            ini_set('pcre.backtrack_limit', (string) $originalLimit);
+        }
     }
 }
