@@ -22,12 +22,12 @@ use App\Models\TrelloEmailCommand;
 use App\Services\EmailBlockPatternService;
 use App\Services\GmailService;
 use App\Services\SlaService;
+use App\Services\TrelloService;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class SyncGmailInboxJob implements ShouldQueue
@@ -359,16 +359,10 @@ class SyncGmailInboxJob implements ShouldQueue
                 '{body}' => mb_substr(strip_tags($body), 0, 100),
             ];
 
-            $cardTitle = mb_substr(strtr($command->card_title_template ?? $subject, $vars), 0, 500);
-            $cardDesc = mb_substr(strtr($command->card_description_template ?? '', $vars), 0, 16000);
+            $cardTitle = strtr($command->card_title_template ?? $subject, $vars);
+            $cardDesc = strtr($command->card_description_template ?? '', $vars);
 
-            Http::post('https://api.trello.com/1/cards', [
-                'key' => $trelloKey,
-                'token' => $trelloToken,
-                'idList' => $command->trello_list_id,
-                'name' => $cardTitle,
-                'desc' => $cardDesc,
-            ]);
+            app(TrelloService::class)->createCard($trelloToken, $command->trello_list_id, $cardTitle, $cardDesc);
         } catch (\Throwable $e) {
             Log::warning("Trello kaart aanmaken mislukt voor ticket {$ticket->id}: ".$e->getMessage());
         }

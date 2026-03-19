@@ -28,6 +28,8 @@ use App\Http\Controllers\Api\V1\TicketController;
 use App\Http\Controllers\Api\V1\TicketMessageController;
 use App\Http\Controllers\Api\V1\TicketNotepadController;
 use App\Http\Controllers\Api\V1\TicketTagController;
+use App\Http\Controllers\Api\V1\TrelloCommandController;
+use App\Http\Controllers\Api\V1\TrelloController;
 use App\Http\Controllers\Api\V1\UserRoleController;
 use Illuminate\Support\Facades\Route;
 
@@ -104,6 +106,12 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::patch('inboxes/{inbox}/discord', [DiscordHookController::class, 'update'])->name('inboxes.discord');
             Route::post('discord-log', [DiscordLogController::class, 'store'])->name('discord-log.store');
             // Trello (BE-25)
+            Route::get('trello/boards', [TrelloController::class, 'boards'])->name('trello.boards');
+            Route::get('trello/boards/{boardId}/lists', [TrelloController::class, 'boardLists'])->name('trello.boards.lists');
+            Route::post('trello/cards', [TrelloController::class, 'createCard'])->name('trello.cards.store');
+            Route::get('tickets/{ticket}/trello', [TrelloController::class, 'showConnection'])->name('tickets.trello.show');
+            Route::post('tickets/{ticket}/trello', [TrelloController::class, 'storeConnection'])->name('tickets.trello.store');
+            Route::delete('tickets/{ticket}/trello', [TrelloController::class, 'destroyConnection'])->name('tickets.trello.destroy');
             // CRM Pipelines & Deals (BE-19)
             Route::apiResource('crm/pipelines', CrmPipelineController::class);
             Route::apiResource('crm/pipelines/{pipeline}/stages', CrmPipelineStageController::class);
@@ -129,6 +137,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
                     ->name('organizations.users.destroy');
                 Route::post('organizations/{organization}/logo', [AdminOrganizationController::class, 'uploadLogo'])
                     ->name('organizations.logo');
+                // Trello Commands (BE-25)
+                Route::apiResource('trello-commands', TrelloCommandController::class);
                 // Cron Jobs & Monitoring (BE-27)
                 Route::get('cron-jobs', [CronJobController::class, 'index'])->name('cron-jobs.index');
                 Route::patch('cron-jobs/{job}', [CronJobController::class, 'update'])->name('cron-jobs.update');
