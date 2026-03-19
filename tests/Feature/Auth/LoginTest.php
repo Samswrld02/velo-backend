@@ -77,3 +77,41 @@ test('it regenerates session on login', function () {
 
     $this->assertAuthenticated();
 });
+
+test('it returns 429 after exceeding the login rate limit', function () {
+    $user = User::factory()->create();
+
+    for ($i = 0; $i < 5; $i++) {
+        $this->postJson('/api/v1/login', [
+            'email' => $user->email,
+            'password' => 'wrong-password',
+        ]);
+    }
+
+    $response = $this->postJson('/api/v1/login', [
+        'email' => $user->email,
+        'password' => 'wrong-password',
+    ]);
+
+    $response->assertStatus(429)
+        ->assertJsonPath('message', 'Te veel inlogpogingen. Probeer het over een minuut opnieuw.');
+});
+
+test('it includes a Retry-After header in the 429 response', function () {
+    $user = User::factory()->create();
+
+    for ($i = 0; $i < 5; $i++) {
+        $this->postJson('/api/v1/login', [
+            'email' => $user->email,
+            'password' => 'wrong-password',
+        ]);
+    }
+
+    $response = $this->postJson('/api/v1/login', [
+        'email' => $user->email,
+        'password' => 'wrong-password',
+    ]);
+
+    $response->assertStatus(429)
+        ->assertHeader('Retry-After');
+});
