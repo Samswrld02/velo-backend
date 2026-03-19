@@ -13,6 +13,13 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ExportController extends Controller
 {
+    /**
+     * Tables included in the database export, ordered for FK-safe import.
+     *
+     * Excludes security_audit_log (contains IP addresses, user agents, and
+     * admin action history — exporting it would bundle the security trail
+     * and the export event itself would appear in subsequent exports).
+     */
     private const EXPORT_TABLES = [
         'organizations',
         'users',
@@ -35,7 +42,6 @@ class ExportController extends Controller
         'ticket_trello_connections',
         'notifications',
         'activity_log',
-        'security_audit_log',
         'automation_execution_log',
         'crm_pipelines',
         'crm_pipeline_stages',
@@ -147,19 +153,23 @@ class ExportController extends Controller
             abort(403, 'Geen toegang.');
         }
 
-        SecurityAuditLog::create([
-            'user_id' => $request->user()->id,
-            'action' => 'admin.export.database',
-            'resource_type' => 'database',
-            'resource_id' => 'full',
-            'details' => ['tables' => count(self::EXPORT_TABLES)],
-            'ip_address' => $request->ip(),
-            'user_agent' => $request->userAgent(),
-        ]);
+        $userId = $request->user()->id;
+        $ipAddress = $request->ip();
+        $userAgent = $request->userAgent();
 
         $filename = 'database-export-'.now()->toDateString().'.json';
 
-        return response()->streamDownload(function (): void {
+        return response()->streamDownload(function () use ($userId, $ipAddress, $userAgent): void {
+            SecurityAuditLog::create([
+                'user_id' => $userId,
+                'action' => 'admin.export.database',
+                'resource_type' => 'database',
+                'resource_id' => 'full',
+                'details' => ['tables' => count(self::EXPORT_TABLES)],
+                'ip_address' => $ipAddress,
+                'user_agent' => $userAgent,
+            ]);
+
             echo '{';
             $first = true;
 
@@ -171,16 +181,37 @@ class ExportController extends Controller
 
                 $sensitiveColumns = self::SENSITIVE_COLUMNS[$table] ?? [];
 
-                $rows = DB::table($table)->get()->map(function ($row) use ($sensitiveColumns): array {
-                    $arr = (array) $row;
-                    foreach ($sensitiveColumns as $col) {
-                        unset($arr[$col]);
+                try {
+                    echo json_encode($table, JSON_THROW_ON_ERROR).':';
+
+                    echo '[';
+                    $firstRow = true;
+
+                    DB::table($table)->orderBy('id')->chunk(500, function ($chunk) use ($sensitiveColumns, &$firstRow): void {
+                        foreach ($chunk as $row) {
+                            if (! $firstRow) {
+                                echo ',';
+                            }
+                            $firstRow = false;
+
+                            $arr = (array) $row;
+                            foreach ($sensitiveColumns as $col) {
+                                unset($arr[$col]);
+                            }
+
+                            echo json_encode($arr, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+                        }
+                    });
+
+                    echo ']';
+                } catch (\JsonException $e) {
+                    // Output a clean error marker for this table so the JSON
+                    // structure remains parseable (the key was already written).
+                    if (! isset($errorFallback)) {
+                        $errorFallback = true;
                     }
-
-                    return $arr;
-                })->toArray();
-
-                echo json_encode($table).':'.json_encode($rows);
+                    echo json_encode(['__error' => 'Failed to encode table: '.$e->getMessage()]);
+                }
             }
 
             echo '}';

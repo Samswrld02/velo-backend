@@ -54,6 +54,7 @@ test('response JSON contains expected table keys', function () {
     $data = json_decode($response->streamedContent(), true);
 
     expect($data)
+        ->toBeArray()
         ->toHaveKey('organizations')
         ->toHaveKey('users')
         ->toHaveKey('tickets')
@@ -69,6 +70,7 @@ test('users rows do NOT contain password field', function () {
         ->getJson('/api/v1/export/database', ['X-Organization-Id' => $this->org->id]);
 
     $data = json_decode($response->streamedContent(), true);
+    expect($data)->toBeArray();
 
     foreach ($data['users'] as $row) {
         expect($row)->not->toHaveKey('password');
@@ -83,6 +85,7 @@ test('inboxes rows do NOT contain gmail_credentials field', function () {
         ->getJson('/api/v1/export/database', ['X-Organization-Id' => $this->org->id]);
 
     $data = json_decode($response->streamedContent(), true);
+    expect($data)->toBeArray();
 
     foreach ($data['inboxes'] as $row) {
         expect($row)->not->toHaveKey('gmail_credentials');
@@ -94,6 +97,7 @@ test('organizations rows do NOT contain trello_api_token field', function () {
         ->getJson('/api/v1/export/database', ['X-Organization-Id' => $this->org->id]);
 
     $data = json_decode($response->streamedContent(), true);
+    expect($data)->toBeArray();
 
     foreach ($data['organizations'] as $row) {
         expect($row)->not->toHaveKey('trello_api_token');
@@ -101,9 +105,11 @@ test('organizations rows do NOT contain trello_api_token field', function () {
 });
 
 test('security audit log entry is created', function () {
-    $this->actingAs($this->admin)
-        ->getJson('/api/v1/export/database', ['X-Organization-Id' => $this->org->id])
-        ->assertOk();
+    $response = $this->actingAs($this->admin)
+        ->getJson('/api/v1/export/database', ['X-Organization-Id' => $this->org->id]);
+
+    $response->assertOk();
+    $response->streamedContent(); // consume stream so callback executes
 
     $log = SecurityAuditLog::where('action', 'admin.export.database')->first();
     expect($log)->not->toBeNull();
@@ -120,6 +126,7 @@ test('rows from all orgs appear in export', function () {
         ->getJson('/api/v1/export/database', ['X-Organization-Id' => $this->org->id]);
 
     $data = json_decode($response->streamedContent(), true);
+    expect($data)->toBeArray();
     $contactNames = array_column($data['contacts'], 'name');
 
     expect($contactNames)->toContain('Contact A');

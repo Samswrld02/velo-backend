@@ -205,6 +205,51 @@ test('formula injection: subject starting with = is prefixed with tab', function
     expect($content)->toContain("\t=SUM(A1:A10)");
 });
 
+test('formula injection: subject starting with plus is prefixed with tab', function () {
+    Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'subject' => '+1 234 567 890',
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/export/tickets', ['X-Organization-Id' => $this->org->id]);
+
+    $content = $response->streamedContent();
+    expect($content)->toContain("\t+1 234 567 890");
+});
+
+test('formula injection: subject starting with minus is prefixed with tab', function () {
+    Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'subject' => '-1+cmd|',
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/export/tickets', ['X-Organization-Id' => $this->org->id]);
+
+    $content = $response->streamedContent();
+    expect($content)->toContain("\t-1+cmd|");
+});
+
+test('formula injection: subject starting with at-sign is prefixed with tab', function () {
+    Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'subject' => '@user mention',
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/export/tickets', ['X-Organization-Id' => $this->org->id]);
+
+    $content = $response->streamedContent();
+    expect($content)->toContain("\t@user mention");
+});
+
 test('tags appear as comma-separated names', function () {
     Ticket::factory()->create([
         'organization_id' => $this->org->id,
