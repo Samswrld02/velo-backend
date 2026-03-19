@@ -203,7 +203,16 @@ it('returns 422 when Trello API fails on boards', function (): void {
     $this->actingAs($this->user)
         ->getJson('/api/v1/trello/boards', $this->headers)
         ->assertStatus(422)
-        ->assertJsonPath('message', 'Trello API-aanvraag mislukt.');
+        ->assertJsonPath('message', 'Trello boards konden niet worden opgehaald.');
+});
+
+it('returns 422 with clear message when Trello API key is missing', function (): void {
+    config(['services.trello.key' => null]);
+
+    $this->actingAs($this->user)
+        ->getJson('/api/v1/trello/boards', $this->headers)
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'Trello API-sleutel niet geconfigureerd.');
 });
 
 // --- Upsert on re-link ---

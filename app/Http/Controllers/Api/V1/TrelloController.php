@@ -27,7 +27,7 @@ class TrelloController extends Controller
         try {
             $boards = $this->trelloService->getBoards($token);
         } catch (\RuntimeException $e) {
-            return response()->json(['message' => 'Trello API-aanvraag mislukt.'], 422);
+            return response()->json(['message' => $e->getMessage()], 422);
         }
 
         return response()->json($boards);
@@ -40,7 +40,7 @@ class TrelloController extends Controller
         try {
             $lists = $this->trelloService->getLists($token, $boardId);
         } catch (\RuntimeException $e) {
-            return response()->json(['message' => 'Trello API-aanvraag mislukt.'], 422);
+            return response()->json(['message' => $e->getMessage()], 422);
         }
 
         return response()->json($lists);
@@ -58,7 +58,7 @@ class TrelloController extends Controller
                 $request->validated('description') ?? '',
             );
         } catch (\RuntimeException $e) {
-            return response()->json(['message' => 'Trello API-aanvraag mislukt.'], 422);
+            return response()->json(['message' => $e->getMessage()], 422);
         }
 
         return response()->json($card, 201);
