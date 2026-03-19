@@ -728,3 +728,106 @@ test('sets message created_at from email Date', function () {
     $message = TicketMessage::first();
     expect($message->created_at->getTimestamp())->toBe($specificDate->getTimestamp());
 });
+
+// --- Idempotency ---
+
+test('processing same payload twice creates only one ticket and one message', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload(['MessageID' => 'idempotent-test-123@mail.example.com']);
+
+    $job1 = new HandlePostmarkInboundJob($payload);
+    $job1->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $job2 = new HandlePostmarkInboundJob($payload);
+    $job2->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+    expect(TicketMessage::where('gmail_message_id', 'idempotent-test-123@mail.example.com')->count())->toBe(1);
+});
+
+test('processing same reply payload twice adds only one message to existing ticket', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "[Ticket #{$ticket->ticket_number}] Follow up",
+        'From' => 'jan@example.com',
+        'MessageID' => 'reply-dedup-456@mail.example.com',
+    ]);
+
+    $job1 = new HandlePostmarkInboundJob($payload);
+    $job1->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $job2 = new HandlePostmarkInboundJob($payload);
+    $job2->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+    expect(TicketMessage::where('ticket_id', $ticket->id)->count())->toBe(1);
+});
+
+test('handles missing MessageID in payload without dedup issues', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload(['MessageID' => null]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $ticket = Ticket::withoutGlobalScopes()->first();
+    expect($ticket)->not->toBeNull();
+
+    $message = TicketMessage::first();
+    expect($message->gmail_message_id)->toBeNull();
+});
+
+// --- Error Resilience ---
+
+test('SLA service error propagates but ticket is already persisted', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload();
+
+    $slaService = Mockery::mock(SlaService::class);
+    $slaService->shouldReceive('calculateDeadline')
+        ->once()
+        ->andThrow(new RuntimeException('SLA calculation failed'));
+
+    try {
+        (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), $slaService);
+    } catch (RuntimeException) {
+        // Expected
+    }
+
+    // Ticket was created before SLA call, so it persists
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+});
+
+// --- To Header Fallback ---
+
+test('falls back to To header when OriginalRecipient is absent', function () {
+    $org = Organization::factory()->create();
+    Inbox::factory()->create([
+        'organization_id' => $org->id,
+        'email_address' => 'fallback@inbox.example.com',
+        'connection_type' => 'dns',
+        'is_active' => true,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'To' => 'fallback@inbox.example.com',
+    ]);
+    unset($payload['OriginalRecipient']);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $ticket = Ticket::withoutGlobalScopes()->first();
+    expect($ticket)->not->toBeNull();
+    expect($ticket->organization_id)->toBe($org->id);
+});
