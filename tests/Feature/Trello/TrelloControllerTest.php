@@ -40,6 +40,31 @@ it('returns 401 for unauthenticated board request', function (): void {
         ->assertUnauthorized();
 });
 
+// --- OAuth URL ---
+
+it('returns 401 when unauthenticated for oauth url', function (): void {
+    $this->getJson('/api/v1/trello/oauth-url', $this->headers)
+        ->assertUnauthorized();
+});
+
+it('returns trello oauth url when key is configured', function (): void {
+    $this->actingAs($this->user)
+        ->getJson('/api/v1/trello/oauth-url', $this->headers)
+        ->assertOk()
+        ->assertJsonStructure(['url'])
+        ->assertJsonPath('url', fn ($url) => str_contains($url, 'trello.com/1/authorize')
+            && str_contains($url, 'key=test-trello-api-key'));
+});
+
+it('returns 422 when trello key is not configured for oauth url', function (): void {
+    config(['services.trello.key' => null]);
+
+    $this->actingAs($this->user)
+        ->getJson('/api/v1/trello/oauth-url', $this->headers)
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'Trello API-sleutel niet geconfigureerd.');
+});
+
 // --- Boards ---
 
 it('returns boards from Trello API', function (): void {

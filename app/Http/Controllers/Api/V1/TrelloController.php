@@ -20,6 +20,27 @@ class TrelloController extends Controller
         private readonly TrelloService $trelloService,
     ) {}
 
+    public function oauthUrl(): JsonResponse
+    {
+        $apiKey = config('services.trello.key');
+
+        if (! $apiKey) {
+            return response()->json(['message' => 'Trello API-sleutel niet geconfigureerd.'], 422);
+        }
+
+        $url = 'https://trello.com/1/authorize?'.http_build_query([
+            'expiration' => 'never',
+            'name' => 'Velo Helpdesk',
+            'scope' => 'read,write',
+            'response_type' => 'token',
+            'callback_method' => 'postMessage',
+            'return_url' => config('app.frontend_url'),
+            'key' => $apiKey,
+        ]);
+
+        return response()->json(['url' => $url]);
+    }
+
     public function boards(): JsonResponse
     {
         $token = $this->getOrgTrelloToken();
