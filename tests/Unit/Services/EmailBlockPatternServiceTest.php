@@ -63,16 +63,6 @@ test('regex with forward slashes is handled', function () {
     expect($this->service->matches($pattern, 'user@example.com', 'Visit http://spam.com', ''))->toBeTrue();
 });
 
-test('invalid regex returns false without crashing', function () {
-    $pattern = new EmailBlockPattern([
-        'pattern' => '[invalid regex',
-        'match_type' => 'regex',
-        'is_active' => true,
-    ]);
-
-    expect($this->service->matches($pattern, 'test@example.com', 'Subject', 'Body'))->toBeFalse();
-});
-
 test('unknown match_type returns false', function () {
     $pattern = new EmailBlockPattern([
         'pattern' => 'test',

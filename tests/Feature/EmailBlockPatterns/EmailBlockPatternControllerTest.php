@@ -198,6 +198,43 @@ test('destroy deletes pattern and returns 204', function () {
     expect(EmailBlockPattern::find($pattern->id))->toBeNull();
 });
 
+test('store with nested quantifier redos pattern returns 422', function () {
+    $this->actingAs($this->user)
+        ->postJson('/api/v1/email-block-patterns', [
+            'pattern' => '(a+)+',
+            'match_type' => 'regex',
+        ], ['X-Organization-Id' => $this->org->id])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors(['pattern']);
+});
+
+test('store with alternation redos pattern returns 422', function () {
+    $this->actingAs($this->user)
+        ->postJson('/api/v1/email-block-patterns', [
+            'pattern' => '(a|aa)+',
+            'match_type' => 'regex',
+        ], ['X-Organization-Id' => $this->org->id])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors(['pattern']);
+});
+
+test('update with redos pattern returns 422', function () {
+    $pattern = EmailBlockPattern::create([
+        'organization_id' => $this->org->id,
+        'pattern' => 'noreply@',
+        'match_type' => 'contains',
+        'created_by' => $this->user->id,
+    ]);
+
+    $this->actingAs($this->user)
+        ->patchJson("/api/v1/email-block-patterns/{$pattern->id}", [
+            'pattern' => '(a+)+',
+            'match_type' => 'regex',
+        ], ['X-Organization-Id' => $this->org->id])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors(['pattern']);
+});
+
 test('destroy cross-org pattern returns 404', function () {
     $otherOrg = Organization::factory()->create();
     $pattern = EmailBlockPattern::create([
