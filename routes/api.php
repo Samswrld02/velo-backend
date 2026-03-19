@@ -107,6 +107,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::patch('inboxes/{inbox}/discord', [DiscordHookController::class, 'update'])->name('inboxes.discord');
             Route::post('discord-log', [DiscordLogController::class, 'store'])->name('discord-log.store');
             // Trello (BE-25)
+            Route::get('trello/oauth-url', [TrelloController::class, 'oauthUrl'])->name('trello.oauth-url');
             Route::get('trello/boards', [TrelloController::class, 'boards'])->name('trello.boards');
             Route::get('trello/boards/{boardId}/lists', [TrelloController::class, 'boardLists'])->name('trello.boards.lists');
             Route::post('trello/cards', [TrelloController::class, 'createCard'])->name('trello.cards.store');
