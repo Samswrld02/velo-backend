@@ -16,6 +16,12 @@ class ExportController extends Controller
     /**
      * Tables included in the database export, ordered for FK-safe import.
      *
+     * The original plan specified 21 tables. This list includes 28 to cover
+     * the full schema: ticket_trello_connections, crm_pipelines,
+     * crm_pipeline_stages, crm_deals, crm_activities, sla_policies,
+     * oauth_redirect_whitelist, and trello_email_commands were added for
+     * completeness.
+     *
      * Excludes security_audit_log (contains IP addresses, user agents, and
      * admin action history — exporting it would bundle the security trail
      * and the export event itself would appear in subsequent exports).
@@ -160,61 +166,69 @@ class ExportController extends Controller
         $filename = 'database-export-'.now()->toDateString().'.json';
 
         return response()->streamDownload(function () use ($userId, $ipAddress, $userAgent): void {
-            SecurityAuditLog::create([
-                'user_id' => $userId,
-                'action' => 'admin.export.database',
-                'resource_type' => 'database',
-                'resource_id' => 'full',
-                'details' => ['tables' => count(self::EXPORT_TABLES)],
-                'ip_address' => $ipAddress,
-                'user_agent' => $userAgent,
-            ]);
+            $status = 'failed';
 
-            echo '{';
-            $first = true;
+            try {
+                echo '{';
+                $first = true;
 
-            foreach (self::EXPORT_TABLES as $table) {
-                if (! $first) {
-                    echo ',';
-                }
-                $first = false;
-
-                $sensitiveColumns = self::SENSITIVE_COLUMNS[$table] ?? [];
-
-                try {
-                    echo json_encode($table, JSON_THROW_ON_ERROR).':';
-
-                    echo '[';
-                    $firstRow = true;
-
-                    DB::table($table)->orderBy('id')->chunk(500, function ($chunk) use ($sensitiveColumns, &$firstRow): void {
-                        foreach ($chunk as $row) {
-                            if (! $firstRow) {
-                                echo ',';
-                            }
-                            $firstRow = false;
-
-                            $arr = (array) $row;
-                            foreach ($sensitiveColumns as $col) {
-                                unset($arr[$col]);
-                            }
-
-                            echo json_encode($arr, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-                        }
-                    });
-
-                    echo ']';
-                } catch (\JsonException $e) {
-                    // Output a clean error marker for this table so the JSON
-                    // structure remains parseable (the key was already written).
-                    if (! isset($errorFallback)) {
-                        $errorFallback = true;
+                foreach (self::EXPORT_TABLES as $table) {
+                    if (! $first) {
+                        echo ',';
                     }
-                    echo json_encode(['__error' => 'Failed to encode table: '.$e->getMessage()]);
-                }
-            }
+                    $first = false;
 
-            echo '}';
+                    $sensitiveColumns = self::SENSITIVE_COLUMNS[$table] ?? [];
+
+                    try {
+                        echo json_encode($table, JSON_THROW_ON_ERROR).':';
+
+                        echo '[';
+                        $firstRow = true;
+
+                        DB::table($table)->orderBy('id')->chunk(500, function ($chunk) use ($sensitiveColumns, &$firstRow): void {
+                            foreach ($chunk as $row) {
+                                if (! $firstRow) {
+                                    echo ',';
+                                }
+                                $firstRow = false;
+
+                                $arr = (array) $row;
+                                foreach ($sensitiveColumns as $col) {
+                                    unset($arr[$col]);
+                                }
+
+                                echo json_encode($arr, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+                            }
+                        });
+
+                        echo ']';
+                    } catch (\JsonException $e) {
+                        // Output a clean error marker for this table so the JSON
+                        // structure remains parseable (the key was already written).
+                        echo json_encode(
+                            ['__error' => 'Failed to encode table: '.$e->getMessage()],
+                            JSON_THROW_ON_ERROR
+                        );
+                    }
+                }
+
+                echo '}';
+                $status = 'success';
+            } finally {
+                SecurityAuditLog::create([
+                    'user_id' => $userId,
+                    'action' => 'admin.export.database',
+                    'resource_type' => 'database',
+                    'resource_id' => 'full',
+                    'details' => [
+                        'tables' => count(self::EXPORT_TABLES),
+                        'status' => $status,
+                    ],
+                    'ip_address' => $ipAddress,
+                    'user_agent' => $userAgent,
+                ]);
+            }
         }, $filename, ['Content-Type' => 'application/json']);
     }
 
