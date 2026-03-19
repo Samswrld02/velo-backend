@@ -20,6 +20,7 @@ class TicketTrelloConnectionResource extends JsonResource
             'board_url' => $this->board_url,
             'card_id' => $this->card_id,
             'card_url' => $this->card_url,
+            'created_by' => $this->created_by,
             'created_at' => $this->created_at?->toISOString(),
         ];
     }

@@ -16,11 +16,20 @@ class TrelloService
         $this->apiKey = config('services.trello.key') ?? '';
     }
 
+    private function ensureApiKey(): void
+    {
+        if ($this->apiKey === '') {
+            throw new \RuntimeException('Trello API-sleutel niet geconfigureerd.');
+        }
+    }
+
     /**
      * @return list<array{id: string, name: string, url: string}>
      */
     public function getBoards(string $token): array
     {
+        $this->ensureApiKey();
+
         $response = Http::get(self::BASE_URL.'/members/me/boards', [
             'key' => $this->apiKey,
             'token' => $token,
@@ -42,6 +51,8 @@ class TrelloService
      */
     public function getLists(string $token, string $boardId): array
     {
+        $this->ensureApiKey();
+
         $response = Http::get(self::BASE_URL."/boards/{$boardId}/lists", [
             'key' => $this->apiKey,
             'token' => $token,
@@ -63,6 +74,8 @@ class TrelloService
      */
     public function createCard(string $token, string $listId, string $name, string $desc = ''): array
     {
+        $this->ensureApiKey();
+
         $response = Http::post(self::BASE_URL.'/cards', [
             'key' => $this->apiKey,
             'token' => $token,

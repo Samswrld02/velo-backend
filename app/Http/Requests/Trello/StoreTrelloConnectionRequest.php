@@ -19,7 +19,7 @@ class StoreTrelloConnectionRequest extends FormRequest
         return [
             'board_id' => ['required', 'string', 'max:255'],
             'board_name' => ['required', 'string', 'max:255'],
-            'board_url' => ['required', 'string', 'url', 'max:500'],
+            'board_url' => ['sometimes', 'nullable', 'url', 'max:2048'],
             'card_id' => ['sometimes', 'nullable', 'string', 'max:255'],
             'card_url' => ['sometimes', 'nullable', 'string', 'url', 'max:500'],
         ];

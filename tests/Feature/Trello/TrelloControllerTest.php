@@ -12,6 +12,8 @@ use App\Models\UserRole;
 use Illuminate\Support\Facades\Http;
 
 beforeEach(function (): void {
+    config(['services.trello.key' => 'test-trello-api-key']);
+
     $this->user = User::factory()->create();
     UserRole::create(['user_id' => $this->user->id, 'role' => AppRole::User]);
 
@@ -160,7 +162,7 @@ it('validates connection creation payload', function (): void {
     $this->actingAs($this->user)
         ->postJson("/api/v1/tickets/{$this->ticket->id}/trello", [], $this->headers)
         ->assertUnprocessable()
-        ->assertJsonValidationErrors(['board_id', 'board_name', 'board_url']);
+        ->assertJsonValidationErrors(['board_id', 'board_name']);
 });
 
 it('deletes a ticket trello connection', function (): void {
@@ -189,4 +191,44 @@ it('returns 404 for connection on cross-org ticket', function (): void {
     $this->actingAs($this->user)
         ->getJson("/api/v1/tickets/{$otherTicket->id}/trello", $this->headers)
         ->assertNotFound();
+});
+
+// --- Trello API failure ---
+
+it('returns 422 when Trello API fails on boards', function (): void {
+    Http::fake([
+        'api.trello.com/1/members/me/boards*' => Http::response('Unauthorized', 401),
+    ]);
+
+    $this->actingAs($this->user)
+        ->getJson('/api/v1/trello/boards', $this->headers)
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'Trello API-aanvraag mislukt.');
+});
+
+// --- Upsert on re-link ---
+
+it('upserts connection on re-link without 409', function (): void {
+    TicketTrelloConnection::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'board_id' => 'old-board',
+        'board_name' => 'Old Board',
+        'created_by' => $this->user->id,
+    ]);
+
+    $this->actingAs($this->user)
+        ->postJson("/api/v1/tickets/{$this->ticket->id}/trello", [
+            'board_id' => 'new-board',
+            'board_name' => 'New Board',
+            'board_url' => 'https://trello.com/b/new-board',
+        ], $this->headers)
+        ->assertStatus(201)
+        ->assertJsonPath('board_id', 'new-board')
+        ->assertJsonPath('board_name', 'New Board');
+
+    $this->assertDatabaseCount('ticket_trello_connections', 1);
+    $this->assertDatabaseHas('ticket_trello_connections', [
+        'ticket_id' => $this->ticket->id,
+        'board_id' => 'new-board',
+    ]);
 });

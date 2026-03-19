@@ -163,7 +163,7 @@ it('validates required fields on store', function (): void {
     $this->actingAs($this->admin)
         ->postJson('/api/v1/admin/trello-commands', [], $this->headers)
         ->assertUnprocessable()
-        ->assertJsonValidationErrors(['contact_id', 'trigger_pattern', 'action_type', 'trello_list_id', 'trello_list_name']);
+        ->assertJsonValidationErrors(['contact_id', 'trigger_pattern', 'trello_list_id', 'trello_list_name']);
 });
 
 // --- Update ---

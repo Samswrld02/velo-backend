@@ -24,7 +24,11 @@ class TrelloController extends Controller
     {
         $token = $this->getOrgTrelloToken();
 
-        $boards = $this->trelloService->getBoards($token);
+        try {
+            $boards = $this->trelloService->getBoards($token);
+        } catch (\RuntimeException $e) {
+            return response()->json(['message' => 'Trello API-aanvraag mislukt.'], 422);
+        }
 
         return response()->json($boards);
     }
@@ -33,7 +37,11 @@ class TrelloController extends Controller
     {
         $token = $this->getOrgTrelloToken();
 
-        $lists = $this->trelloService->getLists($token, $boardId);
+        try {
+            $lists = $this->trelloService->getLists($token, $boardId);
+        } catch (\RuntimeException $e) {
+            return response()->json(['message' => 'Trello API-aanvraag mislukt.'], 422);
+        }
 
         return response()->json($lists);
     }
@@ -42,19 +50,24 @@ class TrelloController extends Controller
     {
         $token = $this->getOrgTrelloToken();
 
-        $card = $this->trelloService->createCard(
-            $token,
-            $request->validated('list_id'),
-            $request->validated('name'),
-            $request->validated('description') ?? '',
-        );
+        try {
+            $card = $this->trelloService->createCard(
+                $token,
+                $request->validated('list_id'),
+                $request->validated('name'),
+                $request->validated('description') ?? '',
+            );
+        } catch (\RuntimeException $e) {
+            return response()->json(['message' => 'Trello API-aanvraag mislukt.'], 422);
+        }
 
         return response()->json($card, 201);
     }
 
-    public function showConnection(Ticket $ticket): TicketTrelloConnectionResource
+    public function showConnection(Ticket $ticket): TicketTrelloConnectionResource|JsonResponse
     {
         $this->ensureOrganizationScope($ticket);
+        $this->authorize('view', $ticket);
 
         $connection = TicketTrelloConnection::where('ticket_id', $ticket->id)->firstOrFail();
 
@@ -64,21 +77,25 @@ class TrelloController extends Controller
     public function storeConnection(StoreTrelloConnectionRequest $request, Ticket $ticket): JsonResponse
     {
         $this->ensureOrganizationScope($ticket);
+        $this->authorize('update', $ticket);
 
-        $connection = TicketTrelloConnection::create([
-            ...$request->validated(),
-            'ticket_id' => $ticket->id,
-            'created_by' => $request->user()->id,
-        ]);
+        $connection = TicketTrelloConnection::updateOrCreate(
+            ['ticket_id' => $ticket->id],
+            [
+                ...$request->validated(),
+                'created_by' => $request->user()->id,
+            ],
+        );
 
         return (new TicketTrelloConnectionResource($connection))
             ->response()
             ->setStatusCode(201);
     }
 
-    public function destroyConnection(Ticket $ticket): Response
+    public function destroyConnection(Ticket $ticket): Response|JsonResponse
     {
         $this->ensureOrganizationScope($ticket);
+        $this->authorize('update', $ticket);
 
         TicketTrelloConnection::where('ticket_id', $ticket->id)->delete();
 

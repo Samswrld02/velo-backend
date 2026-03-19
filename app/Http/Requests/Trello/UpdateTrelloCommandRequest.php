@@ -18,7 +18,7 @@ class UpdateTrelloCommandRequest extends FormRequest
     {
         return [
             'trigger_pattern' => ['sometimes', 'string', 'max:255'],
-            'action_type' => ['sometimes', 'string', 'max:50'],
+            'action_type' => ['sometimes', 'string', 'in:create_card,add_to_list', 'max:50'],
             'trello_list_id' => ['sometimes', 'string', 'max:255'],
             'trello_list_name' => ['sometimes', 'string', 'max:255'],
             'card_title_template' => ['sometimes', 'nullable', 'string', 'max:500'],

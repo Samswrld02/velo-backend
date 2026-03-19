@@ -19,7 +19,7 @@ class StoreTrelloCommandRequest extends FormRequest
         return [
             'contact_id' => ['required', 'string', 'uuid'],
             'trigger_pattern' => ['required', 'string', 'max:255'],
-            'action_type' => ['required', 'string', 'max:50'],
+            'action_type' => ['sometimes', 'string', 'in:create_card,add_to_list', 'max:50'],
             'trello_list_id' => ['required', 'string', 'max:255'],
             'trello_list_name' => ['required', 'string', 'max:255'],
             'card_title_template' => ['sometimes', 'nullable', 'string', 'max:500'],
