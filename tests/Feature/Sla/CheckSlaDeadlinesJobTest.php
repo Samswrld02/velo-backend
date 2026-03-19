@@ -163,3 +163,47 @@ test('updates cron_job timestamps after run', function () {
     expect($cronJob->last_run_at)->not->toBeNull();
     expect($cronJob->next_run_at)->not->toBeNull();
 });
+
+test('running twice does not double-breach or double-notify', function () {
+    Ticket::factory()->create([
+        'sla_deadline' => now()->subHour(),
+        'sla_breached' => false,
+        'status' => TicketStatus::New,
+    ]);
+
+    (new CheckSlaDeadlinesJob)->handle();
+    (new CheckSlaDeadlinesJob)->handle();
+
+    // sla_breached was set to true on first run; second run skips it
+    expect(Ticket::withoutGlobalScopes()->where('sla_breached', true)->count())->toBe(1);
+    expect(Notification::count())->toBe(1);
+});
+
+test('runs without cron_job row', function () {
+    $ticket = Ticket::factory()->create([
+        'sla_deadline' => now()->subHour(),
+        'sla_breached' => false,
+        'status' => TicketStatus::New,
+    ]);
+
+    // No CronJob exists — job should still process tickets
+    (new CheckSlaDeadlinesJob)->handle();
+
+    $ticket->refresh();
+    expect($ticket->sla_breached)->toBeTrue();
+    expect(Notification::count())->toBe(1);
+    expect(CronExecutionLog::count())->toBe(0);
+});
+
+test('processes more than 100 tickets via chunking', function () {
+    Ticket::factory()->count(105)->create([
+        'sla_deadline' => now()->subHour(),
+        'sla_breached' => false,
+        'status' => TicketStatus::InProgress,
+    ]);
+
+    (new CheckSlaDeadlinesJob)->handle();
+
+    expect(Ticket::withoutGlobalScopes()->where('sla_breached', true)->count())->toBe(105);
+    expect(Notification::count())->toBe(105);
+});
