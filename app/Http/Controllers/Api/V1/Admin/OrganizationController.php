@@ -7,6 +7,7 @@ use App\Http\Requests\Admin\StoreOrganizationRequest;
 use App\Http\Requests\Organization\UpdateOrganizationRequest;
 use App\Http\Requests\Organization\UploadLogoRequest;
 use App\Http\Resources\OrganizationResource;
+use App\Http\Resources\UserResource;
 use App\Models\Organization;
 use App\Models\OrganizationUser;
 use App\Models\SecurityAuditLog;
@@ -159,6 +160,18 @@ class OrganizationController extends Controller
         );
 
         return new OrganizationResource($organization->fresh());
+    }
+
+    /**
+     * List users belonging to an organization.
+     */
+    public function listUsers(Organization $organization): AnonymousResourceCollection
+    {
+        $this->authorize('view', $organization);
+
+        $users = $organization->users()->with('roles')->orderBy('name')->get();
+
+        return UserResource::collection($users);
     }
 
     /**

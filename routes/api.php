@@ -137,6 +137,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
                 // User & Org Management (BE-26)
                 Route::apiResource('users', UserRoleController::class)->except(['show']);
                 Route::apiResource('organizations', AdminOrganizationController::class);
+                Route::get('organizations/{organization}/users', [AdminOrganizationController::class, 'listUsers'])
+                    ->name('organizations.users.index');
                 Route::post('organizations/{organization}/users', [AdminOrganizationController::class, 'addUser'])
                     ->name('organizations.users.store');
                 Route::delete('organizations/{organization}/users/{user}', [AdminOrganizationController::class, 'removeUser'])
