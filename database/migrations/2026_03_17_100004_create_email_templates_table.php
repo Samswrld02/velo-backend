@@ -15,7 +15,7 @@ return new class extends Migration
             $table->text('body_html');
             $table->text('body_text')->nullable();
             $table->foreignUuid('organization_id')->nullable()->constrained()->onDelete('cascade');
-            $table->json('available_variables')->default('["ticket_number","subject","requester_name","requester_email","inbox_name","assignee_name","organization_name"]');
+            $table->json('available_variables')->nullable();
             $table->timestamps();
         });
     }

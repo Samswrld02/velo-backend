@@ -16,7 +16,7 @@ return new class extends Migration
             $table->string('trello_list_id');
             $table->string('trello_list_name');
             $table->string('card_title_template')->default('{subject}');
-            $table->text('card_description_template')->default('{body}');
+            $table->text('card_description_template')->nullable();
             $table->boolean('is_active')->default(true);
             $table->foreignUuid('created_by')->nullable()->constrained('users')->onDelete('set null');
             $table->timestamp('created_at')->nullable();

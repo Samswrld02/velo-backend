@@ -14,7 +14,7 @@ return new class extends Migration
             $table->string('name');
             $table->unsignedSmallInteger('response_time_hours')->nullable();
             $table->unsignedSmallInteger('resolution_time_hours')->nullable();
-            $table->json('priority_overrides')->default('{}');
+            $table->json('priority_overrides')->nullable();
             $table->boolean('is_active')->default(true);
             $table->timestamps();
 

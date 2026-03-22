@@ -17,7 +17,7 @@ return new class extends Migration
             $table->string('address')->nullable();
             $table->string('email_address')->nullable();
             $table->string('logo_url')->nullable();
-            $table->json('brand_colors')->default('{"primary":"#4acd81","secondary":"#1A1F2C"}');
+            $table->json('brand_colors')->nullable();
             $table->text('trello_api_token')->nullable();
             $table->string('discord_critical_role_id')->nullable();
             $table->timestamps();

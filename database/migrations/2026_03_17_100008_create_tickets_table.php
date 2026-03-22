@@ -34,7 +34,7 @@ return new class extends Migration
             $table->string('type')->default('incident');
             $table->string('channel')->default('portal');
             $table->string('category')->nullable();
-            $table->json('tags')->default('[]');
+            $table->json('tags')->nullable();
             $table->json('custom_fields')->nullable();
             $table->string('gmail_thread_id')->nullable();
             $table->string('gmail_message_id')->nullable();

@@ -55,6 +55,26 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         // Organizations — outside org middleware (no X-Organization-Id needed)
         Route::get('/organizations', [OrganizationController::class, 'index'])->name('organizations.index');
 
+        // Admin-only routes — outside org middleware so orgs can be created without X-Organization-Id
+        Route::middleware('admin')->prefix('admin')->name('admin.')->group(function () {
+            // User & Org Management (BE-26)
+            Route::apiResource('users', UserRoleController::class)->except(['show']);
+            Route::apiResource('organizations', AdminOrganizationController::class);
+            Route::post('organizations/{organization}/users', [AdminOrganizationController::class, 'addUser'])
+                ->name('organizations.users.store');
+            Route::delete('organizations/{organization}/users/{user}', [AdminOrganizationController::class, 'removeUser'])
+                ->name('organizations.users.destroy');
+            Route::post('organizations/{organization}/logo', [AdminOrganizationController::class, 'uploadLogo'])
+                ->name('organizations.logo');
+            // Trello Commands (BE-25)
+            Route::apiResource('trello-commands', TrelloCommandController::class);
+            // Cron Jobs & Monitoring (BE-27)
+            Route::get('cron-jobs', [CronJobController::class, 'index'])->name('cron-jobs.index');
+            Route::patch('cron-jobs/{job}', [CronJobController::class, 'update'])->name('cron-jobs.update');
+            Route::post('cron-jobs/{job}/trigger', [CronJobController::class, 'trigger'])->name('cron-jobs.trigger');
+            Route::get('cron-jobs/{job}/logs', [CronJobController::class, 'logs'])->name('cron-jobs.logs');
+        });
+
         // Org-scoped routes (BE-05: SetCurrentOrganization middleware)
         Route::middleware('org')->group(function () {
             // Tickets (BE-06, BE-07, BE-11)
@@ -133,25 +153,6 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             // Ticket Export (BE-28)
             Route::get('export/tickets', [ExportController::class, 'tickets'])->name('export.tickets');
 
-            // Admin-only routes (BE-05: RequireAdmin middleware)
-            Route::middleware('admin')->prefix('admin')->name('admin.')->group(function () {
-                // User & Org Management (BE-26)
-                Route::apiResource('users', UserRoleController::class)->except(['show']);
-                Route::apiResource('organizations', AdminOrganizationController::class);
-                Route::post('organizations/{organization}/users', [AdminOrganizationController::class, 'addUser'])
-                    ->name('organizations.users.store');
-                Route::delete('organizations/{organization}/users/{user}', [AdminOrganizationController::class, 'removeUser'])
-                    ->name('organizations.users.destroy');
-                Route::post('organizations/{organization}/logo', [AdminOrganizationController::class, 'uploadLogo'])
-                    ->name('organizations.logo');
-                // Trello Commands (BE-25)
-                Route::apiResource('trello-commands', TrelloCommandController::class);
-                // Cron Jobs & Monitoring (BE-27)
-                Route::get('cron-jobs', [CronJobController::class, 'index'])->name('cron-jobs.index');
-                Route::patch('cron-jobs/{job}', [CronJobController::class, 'update'])->name('cron-jobs.update');
-                Route::post('cron-jobs/{job}/trigger', [CronJobController::class, 'trigger'])->name('cron-jobs.trigger');
-                Route::get('cron-jobs/{job}/logs', [CronJobController::class, 'logs'])->name('cron-jobs.logs');
-            });
         });
     });
 });
