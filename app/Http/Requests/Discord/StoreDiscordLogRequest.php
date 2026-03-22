@@ -39,6 +39,7 @@ class StoreDiscordLogRequest extends FormRequest
                 'trello_card_created',
             ])],
             'actor_name' => ['required', 'string', 'max:255'],
+            'actor_id' => ['sometimes', 'nullable', 'uuid', Rule::exists('users', 'id')],
             'details' => ['sometimes', 'array'],
         ];
     }

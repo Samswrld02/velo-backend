@@ -455,6 +455,7 @@ test('activity-feed: returns expected JSON shape', function () {
                 'id',
                 'event_type',
                 'actor_name',
+                'actor_id',
                 'ticket_id',
                 'ticket_number',
                 'ticket_subject',

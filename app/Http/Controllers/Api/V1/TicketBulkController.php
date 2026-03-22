@@ -168,6 +168,7 @@ class TicketBulkController extends Controller
                     'ticket_subject' => $source->subject,
                     'event_type' => 'ticket_merged',
                     'actor_name' => $user->name,
+                'actor_id' => $user->id,
                     'details' => [
                         'merged_into_ticket_id' => $targetTicket->id,
                         'merged_into_ticket_number' => $targetTicket->ticket_number,
@@ -203,6 +204,7 @@ class TicketBulkController extends Controller
                 'ticket_subject' => $targetTicket->subject,
                 'event_type' => 'tickets_merged_into',
                 'actor_name' => $user->name,
+                'actor_id' => $user->id,
                 'details' => [
                     'source_ticket_ids' => $sourceTickets->pluck('id')->toArray(),
                     'source_ticket_numbers' => $sourceNumbers,
@@ -251,6 +253,7 @@ class TicketBulkController extends Controller
             'ticket_subject' => $ticket->subject,
             'event_type' => 'status_changed',
             'actor_name' => $user->name,
+            'actor_id' => $user->id,
             'details' => [
                 'old_value' => self::STATUS_LABELS[$oldStatus] ?? $oldStatus,
                 'new_value' => self::STATUS_LABELS[$newStatus] ?? $newStatus,
@@ -285,6 +288,7 @@ class TicketBulkController extends Controller
             'ticket_subject' => $ticket->subject,
             'event_type' => 'priority_changed',
             'actor_name' => $user->name,
+            'actor_id' => $user->id,
             'details' => [
                 'old_value' => self::PRIORITY_LABELS[$oldPriority] ?? $oldPriority,
                 'new_value' => self::PRIORITY_LABELS[$newPriority] ?? $newPriority,
@@ -315,6 +319,7 @@ class TicketBulkController extends Controller
             'ticket_subject' => $ticket->subject,
             'event_type' => 'assignee_added',
             'actor_name' => $user->name,
+            'actor_id' => $user->id,
             'details' => ['assignee_id' => $assigneeId],
         ]);
 
@@ -337,6 +342,7 @@ class TicketBulkController extends Controller
             'ticket_subject' => $ticket->subject,
             'event_type' => 'assignees_removed',
             'actor_name' => $user->name,
+            'actor_id' => $user->id,
             'details' => [],
         ]);
 
@@ -364,6 +370,7 @@ class TicketBulkController extends Controller
                 'ticket_subject' => $ticket->subject,
                 'event_type' => 'tag_added',
                 'actor_name' => $user->name,
+                'actor_id' => $user->id,
                 'details' => ['tag_name' => $tagName],
             ]);
         }
@@ -392,6 +399,7 @@ class TicketBulkController extends Controller
                 'ticket_subject' => $ticket->subject,
                 'event_type' => 'tag_removed',
                 'actor_name' => $user->name,
+                'actor_id' => $user->id,
                 'details' => ['tag_name' => $tagName],
             ]);
         }

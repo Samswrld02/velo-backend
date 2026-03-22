@@ -58,6 +58,7 @@ class TicketAssigneeController extends Controller
             'ticket_subject' => $ticket->subject,
             'event_type' => 'assignee_added',
             'actor_name' => $user->name,
+            'actor_id' => $user->id,
             'details' => ['assignee_name' => $assignee->user->name],
         ]);
 
@@ -92,6 +93,7 @@ class TicketAssigneeController extends Controller
             'ticket_subject' => $ticket->subject,
             'event_type' => 'assignee_removed',
             'actor_name' => $user->name,
+            'actor_id' => $user->id,
             'details' => ['assignee_name' => $assigneeName],
         ]);
 

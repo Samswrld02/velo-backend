@@ -134,6 +134,7 @@ class DashboardController extends Controller
             'id' => $activity->id,
             'event_type' => $activity->event_type,
             'actor_name' => $activity->actor_name,
+            'actor_id' => $activity->actor_id,
             'ticket_id' => $activity->ticket_id,
             'ticket_number' => $activity->ticket_number,
             'ticket_subject' => $activity->ticket_subject,
