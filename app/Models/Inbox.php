@@ -28,6 +28,7 @@ class Inbox extends Model
         'discord_webhook_url',
         'discord_log_webhook_url',
         'reply_from_email',
+        'sla_policy_id',
     ];
 
     /**
@@ -60,5 +61,10 @@ class Inbox extends Model
     public function automationRules(): HasMany
     {
         return $this->hasMany(InboxAutomationRule::class);
+    }
+
+    public function slaPolicy(): BelongsTo
+    {
+        return $this->belongsTo(SlaPolicy::class);
     }
 }
