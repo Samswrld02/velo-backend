@@ -67,6 +67,38 @@ class CheckSlaDeadlinesJob implements ShouldQueue
                     }
                 });
 
+            // Phase 2: SLA warning notifications (30 minutes before breach)
+            Ticket::withoutGlobalScopes()
+                ->with('requester')
+                ->where('sla_deadline', '>', now())
+                ->where('sla_deadline', '<=', now()->addMinutes(30))
+                ->where('sla_breached', false)
+                ->whereNull('sla_warning_sent_at')
+                ->whereNotIn('status', [
+                    TicketStatus::Resolved->value,
+                    TicketStatus::Closed->value,
+                ])
+                ->chunkById(100, function ($tickets) use (&$processed): void {
+                    foreach ($tickets as $ticket) {
+                        Notification::create([
+                            'inbox_id' => $ticket->inbox_id,
+                            'ticket_id' => $ticket->id,
+                            'type' => 'sla_warning',
+                            'customer_name' => $ticket->requester?->name ?? '',
+                            'subject' => $ticket->subject,
+                            'ticket_number' => $ticket->ticket_number,
+                        ]);
+
+                        SendSlaWarningEmailJob::dispatch($ticket->id);
+
+                        Ticket::withoutGlobalScopes()
+                            ->where('id', $ticket->id)
+                            ->update(['sla_warning_sent_at' => now()]);
+
+                        $processed++;
+                    }
+                });
+
             if ($executionLog) {
                 $executionLog->update([
                     'completed_at' => now(),
