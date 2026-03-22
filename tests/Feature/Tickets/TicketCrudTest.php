@@ -4,6 +4,7 @@ use App\Enums\AppRole;
 use App\Enums\TicketPriority;
 use App\Enums\TicketStatus;
 use App\Events\TicketUpdated;
+use App\Jobs\ExecuteAutomationRulesJob;
 use App\Models\ActivityLog;
 use App\Models\Contact;
 use App\Models\Inbox;
@@ -14,6 +15,7 @@ use App\Models\Ticket;
 use App\Models\User;
 use App\Models\UserRole;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Queue;
 
 beforeEach(function () {
     $this->user = User::factory()->create();
@@ -289,6 +291,70 @@ test('destroy deletes ticket and returns 204', function () {
     expect(Ticket::find($ticket->id))->toBeNull();
 
     Event::assertDispatched(TicketUpdated::class, fn (TicketUpdated $e) => $e->action === 'deleted');
+});
+
+test('update to on_hold sets status and clears timestamps', function () {
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'status' => TicketStatus::Resolved,
+        'resolved_at' => now(),
+    ]);
+
+    $this->actingAs($this->user)
+        ->patchJson("/api/v1/tickets/{$ticket->id}", [
+            'status' => 'on_hold',
+        ], ['X-Organization-Id' => $this->org->id])
+        ->assertOk()
+        ->assertJsonPath('status', 'on_hold');
+
+    $ticket->refresh();
+    expect($ticket->resolved_at)->toBeNull();
+    expect($ticket->closed_at)->toBeNull();
+});
+
+test('update to on_hold dispatches ticket_on_hold automation job', function () {
+    Queue::fake();
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'status' => TicketStatus::InProgress,
+    ]);
+
+    $this->actingAs($this->user)
+        ->patchJson("/api/v1/tickets/{$ticket->id}", [
+            'status' => 'on_hold',
+        ], ['X-Organization-Id' => $this->org->id])
+        ->assertOk();
+
+    Queue::assertPushed(ExecuteAutomationRulesJob::class, function ($job) use ($ticket) {
+        return $job->inboxId === $ticket->inbox_id
+            && $job->eventType === 'ticket_on_hold'
+            && $job->ticketId === $ticket->id;
+    });
+});
+
+test('update to on_hold creates Dutch activity log entry', function () {
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'status' => TicketStatus::InProgress,
+    ]);
+
+    $this->actingAs($this->user)
+        ->patchJson("/api/v1/tickets/{$ticket->id}", [
+            'status' => 'on_hold',
+        ], ['X-Organization-Id' => $this->org->id])
+        ->assertOk();
+
+    $log = ActivityLog::where('event_type', 'status_changed')->first();
+    expect($log)->not->toBeNull();
+    expect($log->details['old_value'])->toBe('In behandeling');
+    expect($log->details['new_value'])->toBe('In wacht');
 });
 
 test('store returns 422 for missing required fields', function () {
