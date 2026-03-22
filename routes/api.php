@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\V1\AutomationRuleController;
 use App\Http\Controllers\Api\V1\BulkOperationController;
 use App\Http\Controllers\Api\V1\ContactController;
 use App\Http\Controllers\Api\V1\CrmActivityController;
+use App\Http\Controllers\Api\V1\CrmAnalyticsController;
 use App\Http\Controllers\Api\V1\CrmDealController;
 use App\Http\Controllers\Api\V1\CrmPipelineController;
 use App\Http\Controllers\Api\V1\CrmPipelineStageController;
@@ -156,6 +157,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::get('tickets/{ticket}/trello', [TrelloController::class, 'showConnection'])->name('tickets.trello.show');
             Route::post('tickets/{ticket}/trello', [TrelloController::class, 'storeConnection'])->name('tickets.trello.store');
             Route::delete('tickets/{ticket}/trello', [TrelloController::class, 'destroyConnection'])->name('tickets.trello.destroy');
+            // CRM Analytics (BE-36)
+            Route::get('crm/analytics', [CrmAnalyticsController::class, 'index'])->name('crm.analytics');
             // CRM Pipelines & Deals (BE-19)
             Route::apiResource('crm/pipelines', CrmPipelineController::class);
             Route::apiResource('crm/pipelines/{pipeline}/stages', CrmPipelineStageController::class);
