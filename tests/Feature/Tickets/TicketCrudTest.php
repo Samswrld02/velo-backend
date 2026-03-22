@@ -4,6 +4,7 @@ use App\Enums\AppRole;
 use App\Enums\TicketPriority;
 use App\Enums\TicketStatus;
 use App\Events\TicketUpdated;
+use App\Jobs\ExecuteAutomationRulesJob;
 use App\Models\ActivityLog;
 use App\Models\Contact;
 use App\Models\Inbox;
@@ -14,6 +15,7 @@ use App\Models\Ticket;
 use App\Models\User;
 use App\Models\UserRole;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Queue;
 
 beforeEach(function () {
     $this->user = User::factory()->create();
@@ -296,4 +298,21 @@ test('store returns 422 for missing required fields', function () {
         ->postJson('/api/v1/tickets', [], ['X-Organization-Id' => $this->org->id])
         ->assertUnprocessable()
         ->assertJsonValidationErrors(['inbox_id', 'requester_id', 'subject']);
+});
+
+test('store dispatches ExecuteAutomationRulesJob for ticket_created', function () {
+    Queue::fake();
+
+    $this->actingAs($this->user)
+        ->postJson('/api/v1/tickets', [
+            'inbox_id' => $this->inbox->id,
+            'requester_id' => $this->contact->id,
+            'subject' => 'Automation dispatch test',
+        ], ['X-Organization-Id' => $this->org->id])
+        ->assertCreated();
+
+    Queue::assertPushed(ExecuteAutomationRulesJob::class, function (ExecuteAutomationRulesJob $job) {
+        return $job->inboxId === $this->inbox->id
+            && $job->eventType === 'ticket_created';
+    });
 });
