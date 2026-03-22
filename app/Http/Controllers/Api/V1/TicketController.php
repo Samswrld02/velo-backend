@@ -132,6 +132,8 @@ class TicketController extends Controller
 
         $slaService->calculateDeadline($ticket);
 
+        ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'ticket_created', $ticket->id);
+
         $ticket->load(['requester', 'assignees', 'inbox']);
 
         return (new TicketResource($ticket))
