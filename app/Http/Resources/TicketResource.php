@@ -40,6 +40,7 @@ class TicketResource extends JsonResource
             'first_response_at' => $this->first_response_at?->toISOString(),
             'resolved_at' => $this->resolved_at?->toISOString(),
             'closed_at' => $this->closed_at?->toISOString(),
+            'deleted_at' => $this->deleted_at?->toISOString(),
             'created_at' => $this->created_at->toISOString(),
             'updated_at' => $this->updated_at->toISOString(),
         ];

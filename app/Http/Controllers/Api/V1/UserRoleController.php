@@ -135,7 +135,7 @@ class UserRoleController extends Controller
     }
 
     /**
-     * Deactivate a user (soft-deactivation, not hard-delete).
+     * Soft-delete a user.
      */
     public function destroy(Request $request, User $user): Response|JsonResponse
     {
@@ -143,21 +143,44 @@ class UserRoleController extends Controller
 
         if ($request->user()->id === $user->id) {
             return response()->json([
-                'message' => 'U kunt uw eigen account niet deactiveren.',
+                'message' => 'U kunt uw eigen account niet verwijderen.',
             ], 422);
         }
 
         $user->update(['active' => false]);
+        $user->delete();
 
         $this->logAdminAction(
             $request,
-            'admin.user.deactivated',
+            'admin.user.deleted',
             'user',
             $user->id,
             ['email' => $user->email],
         );
 
         return response()->noContent();
+    }
+
+    /**
+     * Restore a soft-deleted user.
+     */
+    public function restore(Request $request, string $id): UserResource|JsonResponse
+    {
+        $user = User::withTrashed()->findOrFail($id);
+        $this->authorize('restore', $user);
+
+        $user->restore();
+        $user->update(['active' => true]);
+
+        $this->logAdminAction(
+            $request,
+            'admin.user.restored',
+            'user',
+            $user->id,
+            ['email' => $user->email],
+        );
+
+        return new UserResource($user->load('roles'));
     }
 
     /**

@@ -33,6 +33,11 @@ class TicketPolicy
         return $this->hasInboxAccess($user, $ticket->inbox_id);
     }
 
+    public function restore(User $user, Ticket $ticket): bool
+    {
+        return $this->hasInboxAccess($user, $ticket->inbox_id);
+    }
+
     private function hasInboxAccess(User $user, ?string $inboxId): bool
     {
         if (! $inboxId) {

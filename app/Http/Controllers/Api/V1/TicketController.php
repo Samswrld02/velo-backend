@@ -211,6 +211,21 @@ class TicketController extends Controller
         return response()->noContent();
     }
 
+    public function restore(string $id): TicketResource
+    {
+        $ticket = Ticket::withTrashed()->findOrFail($id);
+        $this->ensureOrganizationScope($ticket);
+        $this->authorize('restore', $ticket);
+
+        $ticket->restore();
+
+        TicketUpdated::dispatch($ticket->id, $ticket->organization_id, 'restored');
+
+        $ticket->load(['requester', 'assignees', 'inbox'])->loadCount('messages');
+
+        return new TicketResource($ticket);
+    }
+
     /**
      * Ensure the ticket belongs to the current organization.
      * SubstituteBindings runs before the org middleware, so the BelongsToOrganization

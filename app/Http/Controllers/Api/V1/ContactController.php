@@ -84,6 +84,17 @@ class ContactController extends Controller
         return response()->noContent();
     }
 
+    public function restore(string $id): ContactResource
+    {
+        $contact = Contact::withTrashed()->findOrFail($id);
+        $this->ensureOrganizationScope($contact);
+        $this->authorize('restore', $contact);
+
+        $contact->restore();
+
+        return new ContactResource($contact);
+    }
+
     /**
      * Ensure the contact belongs to the current organization.
      * SubstituteBindings runs before the org middleware, so the BelongsToOrganization

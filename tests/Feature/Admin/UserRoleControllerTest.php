@@ -241,25 +241,28 @@ test('update writes security audit log', function () {
 
 // --- Destroy ---
 
-test('destroy deactivates user', function () {
+test('destroy soft-deletes and deactivates user', function () {
     $response = $this->actingAs($this->admin)
         ->deleteJson("/api/v1/admin/users/{$this->regularUser->id}", [], $this->headers);
 
     $response->assertNoContent();
-    expect($this->regularUser->fresh()->active)->toBeFalse();
+
+    $trashed = User::withTrashed()->find($this->regularUser->id);
+    expect($trashed->active)->toBeFalse();
+    expect($trashed->deleted_at)->not->toBeNull();
 
     $this->assertDatabaseHas('security_audit_log', [
-        'action' => 'admin.user.deactivated',
+        'action' => 'admin.user.deleted',
         'resource_id' => $this->regularUser->id,
     ]);
 });
 
-test('destroy prevents admin from deactivating themselves', function () {
+test('destroy prevents admin from deleting themselves', function () {
     $response = $this->actingAs($this->admin)
         ->deleteJson("/api/v1/admin/users/{$this->admin->id}", [], $this->headers);
 
     $response->assertStatus(422)
-        ->assertJsonPath('message', 'U kunt uw eigen account niet deactiveren.');
+        ->assertJsonPath('message', 'U kunt uw eigen account niet verwijderen.');
 
     expect($this->admin->fresh()->active)->toBeTrue();
 });
