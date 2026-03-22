@@ -194,6 +194,32 @@ test('ticket from another org returns 404', function () {
         ->assertNotFound();
 });
 
+test('admin can access logs without inbox membership', function () {
+    $admin = User::factory()->create();
+    UserRole::create(['user_id' => $admin->id, 'role' => AppRole::Admin]);
+    OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $admin->id]);
+    // Deliberately NOT creating InboxUser for admin
+
+    $rule = InboxAutomationRule::factory()->create(['inbox_id' => $this->inbox->id]);
+    $action = InboxAutomationAction::factory()->create(['rule_id' => $rule->id]);
+
+    AutomationExecutionLog::create([
+        'ticket_id' => $this->ticket->id,
+        'rule_id' => $rule->id,
+        'action_id' => $action->id,
+        'event_type' => 'ticket_created',
+        'action_type' => 'send_email',
+        'status' => 'success',
+        'executed_at' => now(),
+    ]);
+
+    $response = $this->actingAs($admin)
+        ->getJson("/api/v1/tickets/{$this->ticket->id}/automation-logs", ['X-Organization-Id' => $this->org->id]);
+
+    $response->assertOk()
+        ->assertJsonCount(1);
+});
+
 test('non-inbox-member returns 403', function () {
     $nonMember = User::factory()->create();
     UserRole::create(['user_id' => $nonMember->id, 'role' => AppRole::User]);
