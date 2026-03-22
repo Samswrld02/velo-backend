@@ -26,6 +26,7 @@ use App\Http\Controllers\Api\V1\PostmarkInboundController;
 use App\Http\Controllers\Api\V1\ProfileController;
 use App\Http\Controllers\Api\V1\SlaPolicyController;
 use App\Http\Controllers\Api\V1\TicketAssigneeController;
+use App\Http\Controllers\Api\V1\TicketBulkController;
 use App\Http\Controllers\Api\V1\TicketController;
 use App\Http\Controllers\Api\V1\TicketMessageController;
 use App\Http\Controllers\Api\V1\TicketNotepadController;
@@ -57,6 +58,10 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
 
         // Org-scoped routes (BE-05: SetCurrentOrganization middleware)
         Route::middleware('org')->group(function () {
+            // Ticket Bulk Operations — registered before apiResource to prevent wildcard matching
+            Route::post('tickets/bulk', [TicketBulkController::class, 'update'])->name('tickets.bulk');
+            Route::post('tickets/merge', [TicketBulkController::class, 'merge'])->name('tickets.merge');
+
             // Tickets (BE-06, BE-07, BE-11)
             Route::apiResource('tickets', TicketController::class);
             Route::get('tickets/{ticket}/messages', [TicketMessageController::class, 'index'])->name('tickets.messages.index');
