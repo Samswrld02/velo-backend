@@ -122,4 +122,9 @@ class Ticket extends Model
     {
         return $this->hasMany(AutomationExecutionLog::class);
     }
+
+    public function editorSnapshots(): HasMany
+    {
+        return $this->hasMany(TicketEditorSnapshot::class);
+    }
 }
