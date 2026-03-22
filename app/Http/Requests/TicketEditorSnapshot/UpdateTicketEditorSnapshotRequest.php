@@ -15,7 +15,7 @@ class UpdateTicketEditorSnapshotRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'state' => ['required', 'string', 'max:65535'], // base64-encoded Yjs state
+            'state' => ['required', 'string', 'max:5242880'], // base64-encoded Yjs state (4 MB limit)
         ];
     }
 }

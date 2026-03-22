@@ -20,7 +20,11 @@ return new class extends Migration
         });
 
         // binary() creates a BLOB (64 KB); Yjs snapshots can exceed that.
-        DB::statement('ALTER TABLE ticket_editor_snapshots MODIFY state LONGBLOB NOT NULL');
+        // SQLite has no LONGBLOB type and treats all BLOBs as variable-length,
+        // so we only run this on MySQL/MariaDB.
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement('ALTER TABLE ticket_editor_snapshots MODIFY state LONGBLOB NOT NULL');
+        }
     }
 
     public function down(): void
