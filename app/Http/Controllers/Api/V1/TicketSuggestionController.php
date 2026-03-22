@@ -21,8 +21,8 @@ class TicketSuggestionController extends Controller
 
         try {
             $suggestions = $this->aiService->suggestReplies($ticket);
-        } catch (\RuntimeException $e) {
-            return response()->json(['suggestions' => [], 'error' => $e->getMessage()], 200);
+        } catch (\RuntimeException) {
+            return response()->json(['suggestions' => []]);
         }
 
         return response()->json(['suggestions' => $suggestions]);

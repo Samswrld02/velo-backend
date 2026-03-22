@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\MessageVisibility;
 use App\Models\Ticket;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -32,9 +33,14 @@ class AiService
     {
         $this->ensureApiKey();
 
-        $ticket->loadMissing(['messages', 'requester']);
+        $ticket->loadMissing(['requester']);
+        $ticket->setRelation(
+            'messages',
+            $ticket->messages()->where('visibility', MessageVisibility::Public)->get()
+        );
 
-        $systemPrompt = $this->buildSystemPrompt();
+        $locale = $ticket->requester?->locale ?? 'nl';
+        $systemPrompt = $this->buildSystemPrompt($locale);
         $userPrompt = $this->buildUserPrompt($ticket);
 
         $response = Http::withHeaders([
@@ -58,13 +64,22 @@ class AiService
         return $this->parseResponse($response->json());
     }
 
-    private function buildSystemPrompt(): string
+    private const LOCALE_LABELS = [
+        'nl' => 'Nederlands',
+        'en' => 'English',
+        'fr' => 'Français',
+        'de' => 'Deutsch',
+    ];
+
+    private function buildSystemPrompt(string $locale): string
     {
-        return <<<'PROMPT'
+        $language = self::LOCALE_LABELS[$locale] ?? self::LOCALE_LABELS['nl'];
+
+        return <<<PROMPT
         Je bent een behulpzame helpdesk-assistent voor Velo Helpdesk. Je taak is om 2-3 korte, professionele antwoordsuggesties te genereren op basis van de ticketcontext.
 
         Regels:
-        - Schrijf in het Nederlands.
+        - Schrijf in het {$language}.
         - Houd elke suggestie kort en professioneel (max 3 zinnen).
         - Geef elke suggestie een kort label (max 5 woorden).
         - Reageer als een helpdeskmedewerker, niet als de klant.

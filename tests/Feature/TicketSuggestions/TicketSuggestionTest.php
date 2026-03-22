@@ -123,7 +123,7 @@ test('returns empty suggestions when api key is not configured', function () {
 
     $response->assertOk()
         ->assertJsonPath('suggestions', [])
-        ->assertJsonPath('error', 'Anthropic API-sleutel niet geconfigureerd.');
+        ->assertJsonMissing(['error']);
 });
 
 test('returns empty suggestions on api failure', function () {
@@ -138,7 +138,7 @@ test('returns empty suggestions on api failure', function () {
 
     $response->assertOk()
         ->assertJsonPath('suggestions', [])
-        ->assertJsonPath('error', 'AI-suggesties konden niet worden opgehaald.');
+        ->assertJsonMissing(['error']);
 });
 
 test('handles malformed api response gracefully', function () {
@@ -165,4 +165,60 @@ test('user without inbox access cannot get suggestions', function () {
     $this->actingAs($otherUser)
         ->postJson("/api/v1/tickets/{$this->ticket->id}/suggest-replies", [], ['X-Organization-Id' => $this->org->id])
         ->assertForbidden();
+});
+
+test('admin can access suggestions without inbox membership', function () {
+    $admin = User::factory()->create();
+    UserRole::create(['user_id' => $admin->id, 'role' => AppRole::Admin]);
+    OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $admin->id]);
+
+    Http::fake([
+        'api.anthropic.com/*' => Http::response([
+            'content' => [['type' => 'text', 'text' => '[]']],
+        ]),
+    ]);
+
+    config(['services.anthropic.api_key' => 'test-key']);
+
+    $this->actingAs($admin)
+        ->postJson("/api/v1/tickets/{$this->ticket->id}/suggest-replies", [], ['X-Organization-Id' => $this->org->id])
+        ->assertOk();
+});
+
+test('internal notes are excluded from prompt sent to ai', function () {
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $this->contact->id,
+        'visibility' => MessageVisibility::Public,
+        'body' => '<p>Mijn fiets is kapot</p>',
+    ]);
+
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::User,
+        'author_id' => $this->user->id,
+        'visibility' => MessageVisibility::Internal,
+        'body' => '<p>Interne notitie: klant is VIP</p>',
+    ]);
+
+    Http::fake([
+        'api.anthropic.com/*' => Http::response([
+            'content' => [['type' => 'text', 'text' => '[]']],
+        ]),
+    ]);
+
+    config(['services.anthropic.api_key' => 'test-key']);
+
+    $this->actingAs($this->user)
+        ->postJson("/api/v1/tickets/{$this->ticket->id}/suggest-replies", [], ['X-Organization-Id' => $this->org->id])
+        ->assertOk();
+
+    Http::assertSent(function ($request) {
+        $body = $request->data();
+        $userContent = $body['messages'][0]['content'] ?? '';
+
+        return str_contains($userContent, 'Mijn fiets is kapot')
+            && ! str_contains($userContent, 'Interne notitie: klant is VIP');
+    });
 });
