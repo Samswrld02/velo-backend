@@ -3,17 +3,37 @@
 namespace App\Services;
 
 use App\Enums\TicketPriority;
+use App\Models\Inbox;
 use App\Models\SlaPolicy;
 use App\Models\Ticket;
 
 class SlaService
 {
     /**
-     * Calculate and set the SLA deadline on a ticket based on the organization's active policy.
+     * Calculate and set the SLA deadline on a ticket.
+     *
+     * Policy resolution order:
+     * 1. Inbox-assigned SLA policy (if active)
+     * 2. Any active org-level SLA policy (fallback)
      */
     public function calculateDeadline(Ticket $ticket): void
     {
-        $policy = SlaPolicy::withoutGlobalScopes()
+        $policy = null;
+
+        if ($ticket->inbox_id) {
+            $inbox = Inbox::withoutGlobalScopes()
+                ->select(['id', 'sla_policy_id'])
+                ->find($ticket->inbox_id);
+
+            if ($inbox?->sla_policy_id) {
+                $policy = SlaPolicy::withoutGlobalScopes()
+                    ->where('id', $inbox->sla_policy_id)
+                    ->where('is_active', true)
+                    ->first();
+            }
+        }
+
+        $policy ??= SlaPolicy::withoutGlobalScopes()
             ->where('organization_id', $ticket->organization_id)
             ->where('is_active', true)
             ->first();

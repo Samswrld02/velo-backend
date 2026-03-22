@@ -24,6 +24,11 @@ class StoreInboxRequest extends FormRequest
             'is_active' => ['nullable', 'boolean'],
             'discord_webhook_url' => ['nullable', 'url', 'max:1000'],
             'discord_log_webhook_url' => ['nullable', 'url', 'max:1000'],
+            'sla_policy_id' => [
+                'nullable',
+                Rule::exists('sla_policies', 'id')
+                    ->where('organization_id', app('current_organization_id')),
+            ],
         ];
     }
 }
