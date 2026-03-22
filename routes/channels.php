@@ -12,16 +12,20 @@ Broadcast::channel('org.{orgId}', function (User $user, string $orgId): bool {
         ->exists();
 });
 
-Broadcast::channel('ticket.{ticketId}', function (User $user, string $ticketId): bool {
+Broadcast::channel('ticket.{ticketId}', function (User $user, string $ticketId): array|false {
     $ticket = Ticket::withoutGlobalScopes()->find($ticketId);
 
     if (! $ticket) {
         return false;
     }
 
-    return $user->isAdmin() || InboxUser::where('inbox_id', $ticket->inbox_id)
+    if ($user->isAdmin() || InboxUser::where('inbox_id', $ticket->inbox_id)
         ->where('user_id', $user->id)
-        ->exists();
+        ->exists()) {
+        return ['id' => $user->id, 'name' => $user->name];
+    }
+
+    return false;
 });
 
 Broadcast::channel('user.{userId}', function (User $user, string $userId): bool {
