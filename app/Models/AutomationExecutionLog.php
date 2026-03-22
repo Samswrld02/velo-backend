@@ -26,6 +26,7 @@ class AutomationExecutionLog extends Model
         'action_details',
         'status',
         'error_message',
+        'executed_at',
     ];
 
     /**

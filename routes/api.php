@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\Admin\OrganizationController as AdminOrganizationController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\AutomationActionController;
+use App\Http\Controllers\Api\V1\AutomationLogController;
 use App\Http\Controllers\Api\V1\AutomationRuleController;
 use App\Http\Controllers\Api\V1\ContactController;
 use App\Http\Controllers\Api\V1\CrmActivityController;
@@ -76,6 +77,10 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::patch('tickets/{ticket}/notepad/reorder', [TicketNotepadController::class, 'reorder'])->name('tickets.notepad.reorder');
             Route::patch('tickets/{ticket}/notepad/{entry}', [TicketNotepadController::class, 'update'])->name('tickets.notepad.update');
             Route::delete('tickets/{ticket}/notepad/{entry}', [TicketNotepadController::class, 'destroy'])->name('tickets.notepad.destroy');
+
+            // Automation Logs (OE-02a)
+            Route::get('tickets/{ticket}/automation-logs', [AutomationLogController::class, 'index'])
+                ->name('tickets.automation-logs.index');
 
             // Contacts (BE-08)
             Route::apiResource('contacts', ContactController::class);

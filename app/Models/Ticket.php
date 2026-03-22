@@ -117,4 +117,9 @@ class Ticket extends Model
     {
         return $this->hasMany(TicketAssignee::class);
     }
+
+    public function automationLogs(): HasMany
+    {
+        return $this->hasMany(AutomationExecutionLog::class);
+    }
 }
