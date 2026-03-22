@@ -11,6 +11,7 @@ use App\Http\Requests\Ticket\BulkUpdateTicketRequest;
 use App\Http\Requests\Ticket\MergeTicketsRequest;
 use App\Jobs\ExecuteAutomationRulesJob;
 use App\Models\ActivityLog;
+use App\Models\BulkOperation;
 use App\Models\Ticket;
 use App\Models\TicketAssignee;
 use App\Models\TicketMessage;
@@ -46,9 +47,16 @@ class TicketBulkController extends Controller
             ->whereIn('id', $validated['ticket_ids'])
             ->get();
 
+        // Eager-load assignees for assign/unassign snapshot
+        if (in_array($validated['action'], ['assign', 'unassign'])) {
+            $tickets->load('assignees');
+        }
+
         $action = $validated['action'];
         $updated = 0;
         $failed = [];
+        $snapshot = [];
+        $updatedTicketIds = [];
 
         foreach ($tickets as $ticket) {
             if (! Gate::allows('update', $ticket)) {
@@ -56,6 +64,9 @@ class TicketBulkController extends Controller
 
                 continue;
             }
+
+            // Capture snapshot BEFORE applying changes
+            $ticketSnapshot = $this->captureSnapshot($ticket, $action);
 
             $changed = match ($action) {
                 'status' => $this->applyStatusChange($ticket, $validated['status'], $user, $organizationId),
@@ -69,8 +80,28 @@ class TicketBulkController extends Controller
 
             if ($changed) {
                 TicketUpdated::dispatch($ticket->id, $ticket->organization_id, 'updated');
+                $snapshot[$ticket->id] = $ticketSnapshot;
+                $updatedTicketIds[] = $ticket->id;
                 $updated++;
             }
+        }
+
+        $bulkOperationId = null;
+
+        if ($updated > 0) {
+            $bulkOperation = BulkOperation::create([
+                'organization_id' => $organizationId,
+                'actor_id' => $user->id,
+                'actor_name' => $user->name,
+                'operation_type' => 'bulk_update',
+                'action' => $action,
+                'ticket_ids' => $updatedTicketIds,
+                'snapshot' => $snapshot,
+                'is_undoable' => true,
+                'expires_at' => now()->addHours(24),
+            ]);
+
+            $bulkOperationId = $bulkOperation->id;
         }
 
         return response()->json([
@@ -78,6 +109,7 @@ class TicketBulkController extends Controller
             'updated' => $updated,
             'total' => $tickets->count(),
             'failed' => $failed,
+            'bulk_operation_id' => $bulkOperationId,
         ]);
     }
 
@@ -353,6 +385,28 @@ class TicketBulkController extends Controller
         }
 
         return true;
+    }
+
+    /** @return array<string, mixed> */
+    private function captureSnapshot(Ticket $ticket, string $action): array
+    {
+        return match ($action) {
+            'status' => [
+                'status' => $ticket->status->value,
+                'resolved_at' => $ticket->resolved_at?->toISOString(),
+                'closed_at' => $ticket->closed_at?->toISOString(),
+            ],
+            'priority' => [
+                'priority' => $ticket->priority->value,
+            ],
+            'assign', 'unassign' => [
+                'assignee_ids' => $ticket->assignees->pluck('id')->toArray(),
+            ],
+            'add_tags', 'remove_tags' => [
+                'tags' => $ticket->tags ?? [],
+            ],
+            default => [],
+        };
     }
 
     /** @return array<string, mixed> */

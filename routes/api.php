@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\AutomationActionController;
 use App\Http\Controllers\Api\V1\AutomationLogController;
 use App\Http\Controllers\Api\V1\AutomationRuleController;
+use App\Http\Controllers\Api\V1\BulkOperationController;
 use App\Http\Controllers\Api\V1\ContactController;
 use App\Http\Controllers\Api\V1\CrmActivityController;
 use App\Http\Controllers\Api\V1\CrmDealController;
@@ -82,6 +83,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             // Ticket Bulk Operations — registered before apiResource to prevent wildcard matching
             Route::post('tickets/bulk', [TicketBulkController::class, 'update'])->name('tickets.bulk');
             Route::post('tickets/merge', [TicketBulkController::class, 'merge'])->name('tickets.merge');
+            Route::get('bulk-operations', [BulkOperationController::class, 'index'])->name('bulk-operations.index');
+            Route::delete('bulk-operations/{bulkOperation}', [BulkOperationController::class, 'destroy'])->name('bulk-operations.destroy');
 
             // Tickets (BE-06, BE-07, BE-11)
             Route::apiResource('tickets', TicketController::class);
