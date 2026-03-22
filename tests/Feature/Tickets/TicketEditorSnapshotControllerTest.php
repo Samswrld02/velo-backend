@@ -141,6 +141,32 @@ test('update without state returns 422', function () {
         ->assertJsonValidationErrors(['state']);
 });
 
+test('non-inbox-member returns 403', function () {
+    $outsider = User::factory()->create();
+    UserRole::create(['user_id' => $outsider->id, 'role' => AppRole::User]);
+    OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $outsider->id]);
+
+    $this->actingAs($outsider)
+        ->getJson("/api/v1/tickets/{$this->ticket->id}/editor-state/reply", ['X-Organization-Id' => $this->org->id])
+        ->assertForbidden();
+});
+
+test('admin bypasses inbox membership check', function () {
+    $admin = User::factory()->create();
+    UserRole::create(['user_id' => $admin->id, 'role' => AppRole::Admin]);
+    OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $admin->id]);
+
+    $this->actingAs($admin)
+        ->getJson("/api/v1/tickets/{$this->ticket->id}/editor-state/reply", ['X-Organization-Id' => $this->org->id])
+        ->assertOk();
+});
+
+test('missing X-Organization-Id header returns 422', function () {
+    $this->actingAs($this->user)
+        ->getJson("/api/v1/tickets/{$this->ticket->id}/editor-state/reply")
+        ->assertStatus(422);
+});
+
 test('unauthenticated request returns 401', function () {
     $this->getJson("/api/v1/tickets/{$this->ticket->id}/editor-state/reply", ['X-Organization-Id' => $this->org->id])
         ->assertUnauthorized();

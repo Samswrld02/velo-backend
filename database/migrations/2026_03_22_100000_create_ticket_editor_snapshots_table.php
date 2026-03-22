@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -17,6 +18,9 @@ return new class extends Migration
 
             $table->unique(['ticket_id', 'editor_type']);
         });
+
+        // binary() creates a BLOB (64 KB); Yjs snapshots can exceed that.
+        DB::statement('ALTER TABLE ticket_editor_snapshots MODIFY state LONGBLOB NOT NULL');
     }
 
     public function down(): void
