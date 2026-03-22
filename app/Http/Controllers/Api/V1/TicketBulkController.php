@@ -17,6 +17,7 @@ use App\Models\TicketMessage;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 class TicketBulkController extends Controller
 {
@@ -41,18 +42,21 @@ class TicketBulkController extends Controller
         $user = $request->user();
         $organizationId = app('current_organization_id');
 
-        $tickets = Ticket::whereIn('id', $validated['ticket_ids'])->get();
-
-        // Ensure all tickets belong to the current organization
-        foreach ($tickets as $ticket) {
-            $this->ensureOrganizationScope($ticket);
-            $this->authorize('update', $ticket);
-        }
+        $tickets = Ticket::where('organization_id', $organizationId)
+            ->whereIn('id', $validated['ticket_ids'])
+            ->get();
 
         $action = $validated['action'];
         $updated = 0;
+        $failed = [];
 
         foreach ($tickets as $ticket) {
+            if (! Gate::allows('update', $ticket)) {
+                $failed[] = ['id' => $ticket->id, 'reason' => 'Geen toestemming om dit ticket bij te werken.'];
+
+                continue;
+            }
+
             $changed = match ($action) {
                 'status' => $this->applyStatusChange($ticket, $validated['status'], $user, $organizationId),
                 'priority' => $this->applyPriorityChange($ticket, $validated['priority'], $user, $organizationId),
@@ -73,6 +77,7 @@ class TicketBulkController extends Controller
             'message' => "Bulk update voltooid: {$updated} van {$tickets->count()} tickets bijgewerkt.",
             'updated' => $updated,
             'total' => $tickets->count(),
+            'failed' => $failed,
         ]);
     }
 
@@ -99,6 +104,11 @@ class TicketBulkController extends Controller
                 TicketMessage::where('ticket_id', $source->id)
                     ->update(['ticket_id' => $targetTicket->id]);
 
+                // Move notepad entries from source to target
+                DB::table('ticket_notepad_entries')
+                    ->where('ticket_id', $source->id)
+                    ->update(['ticket_id' => $targetTicket->id]);
+
                 // Move assignees (skip duplicates)
                 $existingAssigneeIds = TicketAssignee::where('ticket_id', $targetTicket->id)
                     ->pluck('user_id')
@@ -116,15 +126,6 @@ class TicketBulkController extends Controller
                 $targetTags = $targetTicket->tags ?? [];
                 $mergedTags = array_values(array_unique(array_merge($targetTags, $sourceTags)));
                 $targetTicket->update(['tags' => $mergedTags]);
-
-                // Add system message to target about the merge
-                TicketMessage::create([
-                    'ticket_id' => $targetTicket->id,
-                    'author_type' => MessageAuthorType::System->value,
-                    'author_id' => $user->id,
-                    'visibility' => MessageVisibility::Internal->value,
-                    'body' => "Ticket #{$source->ticket_number} ({$source->subject}) is samengevoegd met dit ticket.",
-                ]);
 
                 // Log activity on source
                 ActivityLog::create([
@@ -149,6 +150,16 @@ class TicketBulkController extends Controller
 
                 TicketUpdated::dispatch($source->id, $source->organization_id, 'updated');
             }
+
+            // Add single combined system message about the merge
+            $sourceDescriptions = $sourceTickets->map(fn ($s) => "#{$s->ticket_number} ({$s->subject})")->join(', ');
+            TicketMessage::create([
+                'ticket_id' => $targetTicket->id,
+                'author_type' => MessageAuthorType::System->value,
+                'author_id' => $user->id,
+                'visibility' => MessageVisibility::Internal->value,
+                'body' => "Tickets {$sourceDescriptions} samengevoegd met dit ticket.",
+            ]);
 
             // Log activity on target
             $sourceNumbers = $sourceTickets->pluck('ticket_number')->map(fn ($n) => "#{$n}")->join(', ');
@@ -321,7 +332,7 @@ class TicketBulkController extends Controller
         $currentTags = $ticket->tags ?? [];
         $newTags = array_values(array_diff($currentTags, $tags));
 
-        if ($currentTags == $newTags) {
+        if ($currentTags === $newTags) {
             return false;
         }
 

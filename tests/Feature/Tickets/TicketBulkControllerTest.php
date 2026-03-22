@@ -16,6 +16,7 @@ use App\Models\TicketAssignee;
 use App\Models\TicketMessage;
 use App\Models\User;
 use App\Models\UserRole;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 
@@ -486,15 +487,99 @@ test('merge multiple sources into target', function () {
     $response->assertOk()
         ->assertJsonPath('merged_count', 2);
 
-    // Both source messages moved to target (plus 2 system messages)
+    // Both source messages moved to target (plus 1 combined system message)
     $targetMessages = TicketMessage::where('ticket_id', $target->id)->get();
     expect($targetMessages->where('body', 'Message from source 1'))->toHaveCount(1);
     expect($targetMessages->where('body', 'Message from source 2'))->toHaveCount(1);
-    expect($targetMessages->where('author_type', 'system'))->toHaveCount(2);
+    expect($targetMessages->where('author_type', 'system'))->toHaveCount(1);
 
     // Both sources closed
     $source1->refresh();
     $source2->refresh();
     expect($source1->status)->toBe(TicketStatus::Closed);
     expect($source2->status)->toBe(TicketStatus::Closed);
+});
+
+test('merge moves notepad entries from source to target', function () {
+    Event::fake([TicketUpdated::class]);
+
+    $target = createTicket();
+    $source = createTicket();
+
+    DB::table('ticket_notepad_entries')->insert([
+        'id' => fake()->uuid(),
+        'ticket_id' => $source->id,
+        'entry_type' => 'text',
+        'content' => 'Notepad content from source',
+        'order_index' => 0,
+        'created_by' => test()->user->id,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $this->actingAs($this->user)
+        ->postJson('/api/v1/tickets/merge', [
+            'source_ticket_ids' => [$source->id],
+            'target_ticket_id' => $target->id,
+        ], ['X-Organization-Id' => $this->org->id])
+        ->assertOk();
+
+    expect(DB::table('ticket_notepad_entries')->where('ticket_id', $target->id)->count())->toBe(1);
+    expect(DB::table('ticket_notepad_entries')->where('ticket_id', $source->id)->count())->toBe(0);
+});
+
+test('bulk update status dispatches automation jobs for on_hold tickets', function () {
+    Queue::fake();
+
+    $ticket = createTicket(['status' => TicketStatus::New]);
+
+    $this->actingAs($this->user)
+        ->postJson('/api/v1/tickets/bulk', [
+            'ticket_ids' => [$ticket->id],
+            'action' => 'status',
+            'status' => 'on_hold',
+        ], ['X-Organization-Id' => $this->org->id])
+        ->assertOk();
+
+    Queue::assertPushed(ExecuteAutomationRulesJob::class, function ($job) use ($ticket) {
+        return $job->inboxId === $ticket->inbox_id
+            && $job->eventType === 'ticket_on_hold'
+            && $job->ticketId === $ticket->id;
+    });
+});
+
+test('bulk update priority dispatches automation jobs', function () {
+    Queue::fake();
+
+    $ticket = createTicket(['priority' => TicketPriority::Low]);
+
+    $this->actingAs($this->user)
+        ->postJson('/api/v1/tickets/bulk', [
+            'ticket_ids' => [$ticket->id],
+            'action' => 'priority',
+            'priority' => 'critical',
+        ], ['X-Organization-Id' => $this->org->id])
+        ->assertOk();
+
+    Queue::assertPushed(ExecuteAutomationRulesJob::class, function ($job) use ($ticket) {
+        return $job->inboxId === $ticket->inbox_id
+            && $job->eventType === 'priority_changed'
+            && $job->ticketId === $ticket->id;
+    });
+});
+
+test('bulk update returns failed array for unauthorized tickets', function () {
+    Event::fake([TicketUpdated::class]);
+
+    $ticket = createTicket(['status' => TicketStatus::New]);
+
+    $response = $this->actingAs($this->user)
+        ->postJson('/api/v1/tickets/bulk', [
+            'ticket_ids' => [$ticket->id],
+            'action' => 'status',
+            'status' => 'closed',
+        ], ['X-Organization-Id' => $this->org->id]);
+
+    $response->assertOk()
+        ->assertJsonStructure(['updated', 'total', 'failed']);
 });

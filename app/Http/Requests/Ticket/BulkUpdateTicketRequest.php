@@ -20,6 +20,7 @@ class BulkUpdateTicketRequest extends FormRequest
         return [
             'ticket_ids' => ['required', 'array', 'min:1', 'max:50'],
             'ticket_ids.*' => [
+                'required',
                 'uuid',
                 Rule::exists('tickets', 'id')
                     ->where('organization_id', app('current_organization_id')),
