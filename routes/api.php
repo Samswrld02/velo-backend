@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\Admin\OrganizationController as AdminOrganizationController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\AutomationActionController;
+use App\Http\Controllers\Api\V1\AutomationLogController;
 use App\Http\Controllers\Api\V1\AutomationRuleController;
 use App\Http\Controllers\Api\V1\ContactController;
 use App\Http\Controllers\Api\V1\CrmActivityController;
@@ -26,6 +27,7 @@ use App\Http\Controllers\Api\V1\ProfileController;
 use App\Http\Controllers\Api\V1\SlaPolicyController;
 use App\Http\Controllers\Api\V1\TicketAssigneeController;
 use App\Http\Controllers\Api\V1\TicketController;
+use App\Http\Controllers\Api\V1\TicketEditorSnapshotController;
 use App\Http\Controllers\Api\V1\TicketMessageController;
 use App\Http\Controllers\Api\V1\TicketNotepadController;
 use App\Http\Controllers\Api\V1\TicketTagController;
@@ -40,7 +42,6 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
     Route::post('/login', [AuthController::class, 'login'])
         ->middleware('throttle:login')
         ->name('auth.login');
-    Route::post('/register', [AuthController::class, 'register'])->name('auth.register');
 
     // Public webhook — no Sanctum auth, verified by Postmark webhook token (BE-17)
     Route::post('/webhooks/postmark/inbound', [PostmarkInboundController::class, 'handle'])
@@ -97,6 +98,15 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::patch('tickets/{ticket}/notepad/reorder', [TicketNotepadController::class, 'reorder'])->name('tickets.notepad.reorder');
             Route::patch('tickets/{ticket}/notepad/{entry}', [TicketNotepadController::class, 'update'])->name('tickets.notepad.update');
             Route::delete('tickets/{ticket}/notepad/{entry}', [TicketNotepadController::class, 'destroy'])->name('tickets.notepad.destroy');
+
+            // Editor Snapshots — collaborative editing state (BE-34)
+            Route::get('tickets/{ticket}/editor-state/{type}', [TicketEditorSnapshotController::class, 'show'])->name('tickets.editor-state.show');
+            Route::put('tickets/{ticket}/editor-state/{type}', [TicketEditorSnapshotController::class, 'update'])->name('tickets.editor-state.update');
+            Route::delete('tickets/{ticket}/editor-state/{type}', [TicketEditorSnapshotController::class, 'destroy'])->name('tickets.editor-state.destroy');
+
+            // Automation Logs (OE-02a)
+            Route::get('tickets/{ticket}/automation-logs', [AutomationLogController::class, 'index'])
+                ->name('tickets.automation-logs.index');
 
             // Contacts (BE-08)
             Route::apiResource('contacts', ContactController::class);

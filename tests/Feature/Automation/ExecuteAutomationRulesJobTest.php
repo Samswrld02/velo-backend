@@ -13,6 +13,7 @@ use App\Models\TicketAssignee;
 use App\Models\User;
 use App\Services\PostmarkService;
 use App\Services\TemplateVariableService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 
 beforeEach(function (): void {
@@ -359,4 +360,90 @@ test('assignee defaults to Niet toegewezen when no assignee', function (): void 
     Http::assertSent(function ($request) {
         return str_contains($request->data()['HtmlBody'], 'Niet toegewezen');
     });
+});
+
+test('falls back to action_config when template is deleted', function (): void {
+    $template = EmailTemplate::factory()->create([
+        'organization_id' => $this->organization->id,
+        'subject' => 'Template subject',
+        'body_html' => '<p>Template body</p>',
+    ]);
+
+    $rule = InboxAutomationRule::factory()->create([
+        'inbox_id' => $this->inbox->id,
+        'event_type' => 'ticket_created',
+        'is_active' => true,
+    ]);
+
+    $action = InboxAutomationAction::factory()->create([
+        'rule_id' => $rule->id,
+        'action_type' => 'send_email',
+        'action_config' => [
+            'to_email' => 'notify@example.com',
+            'subject' => 'Fallback subject',
+            'body' => '<p>Fallback body</p>',
+        ],
+        'template_id' => $template->id,
+    ]);
+
+    // Delete the template to simulate it being removed
+    $template->forceDelete();
+
+    runAutomationJob($this->inbox->id, 'ticket_created', $this->ticket->id);
+
+    Http::assertSent(function ($request) {
+        $data = $request->data();
+
+        return $data['Subject'] === 'Fallback subject'
+            && str_contains($data['HtmlBody'], 'Fallback body');
+    });
+});
+
+test('logs failure when no recipient email available', function (): void {
+    // Clear the requester email so there's no fallback
+    DB::table('contacts')->where('id', $this->contact->id)->update(['email' => '']);
+
+    $rule = InboxAutomationRule::factory()->create([
+        'inbox_id' => $this->inbox->id,
+        'event_type' => 'ticket_created',
+        'is_active' => true,
+    ]);
+
+    $action = InboxAutomationAction::factory()->create([
+        'rule_id' => $rule->id,
+        'action_type' => 'send_email',
+        'action_config' => [], // No to_email configured
+    ]);
+
+    runAutomationJob($this->inbox->id, 'ticket_created', $this->ticket->id);
+
+    $this->assertDatabaseCount('automation_execution_log', 1);
+
+    $log = AutomationExecutionLog::first();
+    expect($log->status)->toBe('failed');
+    expect($log->error_message)->toContain('Geen ontvanger');
+    expect($log->action_id)->toBe($action->id);
+});
+
+test('double dispatch creates separate log entries', function (): void {
+    $rule = InboxAutomationRule::factory()->create([
+        'inbox_id' => $this->inbox->id,
+        'event_type' => 'ticket_created',
+        'is_active' => true,
+    ]);
+
+    InboxAutomationAction::factory()->create([
+        'rule_id' => $rule->id,
+        'action_type' => 'send_email',
+        'action_config' => ['to_email' => 'notify@example.com'],
+    ]);
+
+    runAutomationJob($this->inbox->id, 'ticket_created', $this->ticket->id);
+    runAutomationJob($this->inbox->id, 'ticket_created', $this->ticket->id);
+
+    $this->assertDatabaseCount('automation_execution_log', 2);
+
+    $logs = AutomationExecutionLog::orderBy('id')->get();
+    expect($logs[0]->status)->toBe('success');
+    expect($logs[1]->status)->toBe('success');
 });

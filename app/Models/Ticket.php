@@ -41,6 +41,7 @@ class Ticket extends Model
         'gmail_message_id',
         'sla_deadline',
         'sla_breached',
+        'sla_warning_sent_at',
         'due_at',
         'first_response_at',
         'resolved_at',
@@ -60,6 +61,7 @@ class Ticket extends Model
             'tags' => 'array',
             'custom_fields' => 'array',
             'sla_breached' => 'boolean',
+            'sla_warning_sent_at' => 'datetime',
             'due_at' => 'datetime',
             'first_response_at' => 'datetime',
             'resolved_at' => 'datetime',
@@ -116,5 +118,15 @@ class Ticket extends Model
     public function assigneeRecords(): HasMany
     {
         return $this->hasMany(TicketAssignee::class);
+    }
+
+    public function automationLogs(): HasMany
+    {
+        return $this->hasMany(AutomationExecutionLog::class);
+    }
+
+    public function editorSnapshots(): HasMany
+    {
+        return $this->hasMany(TicketEditorSnapshot::class);
     }
 }

@@ -15,6 +15,7 @@ use App\Services\GmailService;
 use App\Services\PostmarkService;
 use App\Services\TemplateVariableService;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 
 beforeEach(function (): void {
@@ -259,4 +260,41 @@ it('uses Niet toegewezen when no assignee', function (): void {
         return $data['Subject'] === 'Niet toegewezen'
             && str_contains($data['HtmlBody'], 'Niet toegewezen');
     });
+});
+
+it('returns early when contact has no email', function (): void {
+    // Clear the requester email so contact?.email is falsy
+    DB::table('contacts')->where('id', $this->contact->id)->update(['email' => '']);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertNotSent(fn ($request) => str_contains($request->url(), 'postmarkapp.com'));
+    Bus::assertNotDispatched(SendDiscordLogJob::class);
+});
+
+it('falls back to generated subject when default template is deleted', function (): void {
+    $template = EmailTemplate::factory()->for($this->organization)->create([
+        'subject' => 'Template subject',
+        'body_html' => '<p>Template body</p>',
+    ]);
+    $this->organization->update(['default_email_template_id' => $template->id]);
+
+    // Delete the template to simulate it being removed
+    $template->forceDelete();
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(function ($request) {
+        $data = $request->data();
+
+        return $data['Subject'] === "Re: Ticket #{$this->ticket->ticket_number} - Test onderwerp"
+            && str_contains($data['HtmlBody'], 'Bedankt voor uw bericht');
+    });
+});
+
+it('sends two emails when dispatched twice', function (): void {
+    runJob($this->message, $this->organization->id);
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSentCount(2);
 });

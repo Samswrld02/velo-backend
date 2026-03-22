@@ -132,6 +132,8 @@ class TicketController extends Controller
 
         $slaService->calculateDeadline($ticket);
 
+        ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'ticket_created', $ticket->id);
+
         $ticket->load(['requester', 'assignees', 'inbox']);
 
         return (new TicketResource($ticket))
@@ -174,13 +176,13 @@ class TicketController extends Controller
 
         TicketUpdated::dispatch($ticket->id, $ticket->organization_id, 'updated');
 
-        // Dispatch automation rules for status and priority changes.
-        // Note: ticket_on_hold is accepted as a valid rule event_type but never dispatched
-        // because there is no TicketStatus::OnHold enum value. Rules with this event type
-        // will silently never fire until a future ticket adds the on_hold status.
         if (isset($validated['status']) && $validated['status'] !== $originalStatus) {
             if ($ticket->status === TicketStatus::Closed) {
                 ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'ticket_closed', $ticket->id);
+            }
+
+            if ($ticket->status === TicketStatus::OnHold) {
+                ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'ticket_on_hold', $ticket->id);
             }
         }
 
@@ -229,7 +231,8 @@ class TicketController extends Controller
             TicketStatus::Resolved => ['resolved_at' => now(), 'closed_at' => null],
             TicketStatus::Closed => ['closed_at' => now()],
             TicketStatus::New,
-            TicketStatus::InProgress => ['resolved_at' => null, 'closed_at' => null],
+            TicketStatus::InProgress,
+            TicketStatus::OnHold => ['resolved_at' => null, 'closed_at' => null],
         };
     }
 
@@ -241,6 +244,7 @@ class TicketController extends Controller
         $statusLabels = [
             'new' => 'Nieuw',
             'in_progress' => 'In behandeling',
+            'on_hold' => 'In wacht',
             'resolved' => 'Opgelost',
             'closed' => 'Gesloten',
         ];

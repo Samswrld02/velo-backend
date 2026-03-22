@@ -24,6 +24,12 @@ class UpdateInboxRequest extends FormRequest
             'is_active' => ['sometimes', 'boolean'],
             'discord_webhook_url' => ['sometimes', 'nullable', 'url', 'max:1000'],
             'discord_log_webhook_url' => ['sometimes', 'nullable', 'url', 'max:1000'],
+            'sla_policy_id' => [
+                'sometimes',
+                'nullable',
+                Rule::exists('sla_policies', 'id')
+                    ->where('organization_id', app('current_organization_id')),
+            ],
         ];
     }
 }

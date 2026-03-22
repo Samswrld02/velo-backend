@@ -44,6 +44,7 @@ class DiscordService
     private const STATUS_LABELS = [
         'new' => 'Nieuw',
         'in_progress' => 'In behandeling',
+        'on_hold' => 'In wacht',
         'resolved' => 'Opgelost',
         'closed' => 'Gesloten',
     ];
