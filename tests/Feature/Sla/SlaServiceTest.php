@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\TicketPriority;
+use App\Models\Inbox;
 use App\Models\Organization;
 use App\Models\SlaPolicy;
 use App\Models\Ticket;
@@ -140,4 +141,87 @@ test('uses correct policy for ticket organization', function () {
 
     $ticket->refresh();
     expect((int) $ticket->created_at->diffInHours($ticket->sla_deadline))->toBe(72);
+});
+
+test('prefers inbox-assigned policy over org-wide policy', function () {
+    $orgPolicy = SlaPolicy::factory()->create([
+        'organization_id' => $this->org->id,
+        'resolution_time_hours' => 72,
+        'is_active' => true,
+    ]);
+
+    $inboxPolicy = SlaPolicy::factory()->create([
+        'organization_id' => $this->org->id,
+        'resolution_time_hours' => 24,
+        'is_active' => true,
+    ]);
+
+    $inbox = Inbox::factory()->create([
+        'organization_id' => $this->org->id,
+        'sla_policy_id' => $inboxPolicy->id,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $inbox->id,
+        'priority' => TicketPriority::Normal,
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect((int) $ticket->created_at->diffInHours($ticket->sla_deadline))->toBe(24);
+});
+
+test('falls back to org-wide policy when inbox has no assigned policy', function () {
+    SlaPolicy::factory()->create([
+        'organization_id' => $this->org->id,
+        'resolution_time_hours' => 48,
+        'is_active' => true,
+    ]);
+
+    $inbox = Inbox::factory()->create([
+        'organization_id' => $this->org->id,
+        'sla_policy_id' => null,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $inbox->id,
+        'priority' => TicketPriority::Normal,
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect((int) $ticket->created_at->diffInHours($ticket->sla_deadline))->toBe(48);
+});
+
+test('falls back to org-wide policy when inbox-assigned policy is inactive', function () {
+    $orgPolicy = SlaPolicy::factory()->create([
+        'organization_id' => $this->org->id,
+        'resolution_time_hours' => 48,
+        'is_active' => true,
+    ]);
+
+    $inboxPolicy = SlaPolicy::factory()->inactive()->create([
+        'organization_id' => $this->org->id,
+        'resolution_time_hours' => 12,
+    ]);
+
+    $inbox = Inbox::factory()->create([
+        'organization_id' => $this->org->id,
+        'sla_policy_id' => $inboxPolicy->id,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $inbox->id,
+        'priority' => TicketPriority::Normal,
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect((int) $ticket->created_at->diffInHours($ticket->sla_deadline))->toBe(48);
 });
