@@ -491,11 +491,19 @@ test('my-stats: returns zeroes when agent has no assignments', function () {
         ->assertJson([
             'assigned_count' => 0,
             'resolved_count' => 0,
+            'assigned_this_week' => 0,
+            'resolved_this_week' => 0,
             'resolution_rate' => null,
             'avg_response_time_hours' => null,
         ]);
 
-    expect($response->json('daily_assigned'))->toHaveCount(7);
+    $trend = $response->json('weekly_trend');
+    expect($trend)->toHaveCount(7);
+    foreach ($trend as $day) {
+        expect($day)->toHaveKeys(['date', 'assigned', 'resolved']);
+        expect($day['assigned'])->toBe(0);
+        expect($day['resolved'])->toBe(0);
+    }
 });
 
 test('my-stats: returns correct assigned and resolved counts', function () {
@@ -506,6 +514,7 @@ test('my-stats: returns correct assigned and resolved counts', function () {
         'status' => 'resolved',
         'created_at' => now()->subHours(3),
         'first_response_at' => now()->subHours(1),
+        'resolved_at' => now(),
     ]);
     $open = Ticket::factory()->create([
         'organization_id' => $this->org->id,
@@ -514,8 +523,8 @@ test('my-stats: returns correct assigned and resolved counts', function () {
         'status' => 'new',
     ]);
 
-    TicketAssignee::create(['ticket_id' => $resolved->id, 'user_id' => $this->user->id]);
-    TicketAssignee::create(['ticket_id' => $open->id, 'user_id' => $this->user->id]);
+    TicketAssignee::create(['ticket_id' => $resolved->id, 'user_id' => $this->user->id, 'assigned_at' => now()->subHours(3)]);
+    TicketAssignee::create(['ticket_id' => $open->id, 'user_id' => $this->user->id, 'assigned_at' => now()]);
 
     $response = $this->actingAs($this->user)
         ->getJson('/api/v1/dashboard/my-stats', $this->headers);
@@ -524,6 +533,8 @@ test('my-stats: returns correct assigned and resolved counts', function () {
         ->assertJson([
             'assigned_count' => 2,
             'resolved_count' => 1,
+            'assigned_this_week' => 2,
+            'resolved_this_week' => 1,
         ]);
 
     expect($response->json('resolution_rate'))->toEqual(50.0);
@@ -540,13 +551,13 @@ test('my-stats: excludes tickets from other orgs', function () {
         'inbox_id' => $otherInbox->id,
         'requester_id' => $otherContact->id,
     ]);
-    TicketAssignee::create(['ticket_id' => $otherTicket->id, 'user_id' => $this->user->id]);
+    TicketAssignee::create(['ticket_id' => $otherTicket->id, 'user_id' => $this->user->id, 'assigned_at' => now()]);
 
     $response = $this->actingAs($this->user)
         ->getJson('/api/v1/dashboard/my-stats', $this->headers);
 
     $response->assertOk()
-        ->assertJson(['assigned_count' => 0]);
+        ->assertJson(['assigned_count' => 0, 'assigned_this_week' => 0]);
 });
 
 test('my-stats: excludes tickets assigned to other agents', function () {
@@ -557,7 +568,7 @@ test('my-stats: excludes tickets assigned to other agents', function () {
         'inbox_id' => $this->inbox->id,
         'requester_id' => $this->contact->id,
     ]);
-    TicketAssignee::create(['ticket_id' => $ticket->id, 'user_id' => $otherAgent->id]);
+    TicketAssignee::create(['ticket_id' => $ticket->id, 'user_id' => $otherAgent->id, 'assigned_at' => now()]);
 
     $response = $this->actingAs($this->user)
         ->getJson('/api/v1/dashboard/my-stats', $this->headers);
@@ -566,11 +577,13 @@ test('my-stats: excludes tickets assigned to other agents', function () {
         ->assertJson(['assigned_count' => 0]);
 });
 
-test('my-stats: daily_assigned returns 7 entries for current week', function () {
+test('my-stats: weekly_trend returns 7 entries with assigned and resolved per day', function () {
     $ticket = Ticket::factory()->create([
         'organization_id' => $this->org->id,
         'inbox_id' => $this->inbox->id,
         'requester_id' => $this->contact->id,
+        'status' => 'resolved',
+        'resolved_at' => now(),
     ]);
     TicketAssignee::create([
         'ticket_id' => $ticket->id,
@@ -582,12 +595,13 @@ test('my-stats: daily_assigned returns 7 entries for current week', function () 
         ->getJson('/api/v1/dashboard/my-stats', $this->headers);
 
     $response->assertOk();
-    $daily = $response->json('daily_assigned');
-    expect($daily)->toHaveCount(7);
+    $trend = $response->json('weekly_trend');
+    expect($trend)->toHaveCount(7);
 
     $today = now()->toDateString();
-    $todayEntry = collect($daily)->firstWhere('date', $today);
-    expect($todayEntry['count'])->toBe(1);
+    $todayEntry = collect($trend)->firstWhere('date', $today);
+    expect($todayEntry['assigned'])->toBe(1);
+    expect($todayEntry['resolved'])->toBe(1);
 });
 
 test('my-stats: returns null avg_response_time_hours when no responses', function () {
@@ -597,13 +611,47 @@ test('my-stats: returns null avg_response_time_hours when no responses', functio
         'requester_id' => $this->contact->id,
         'first_response_at' => null,
     ]);
-    TicketAssignee::create(['ticket_id' => $ticket->id, 'user_id' => $this->user->id]);
+    TicketAssignee::create(['ticket_id' => $ticket->id, 'user_id' => $this->user->id, 'assigned_at' => now()]);
 
     $response = $this->actingAs($this->user)
         ->getJson('/api/v1/dashboard/my-stats', $this->headers);
 
     $response->assertOk()
         ->assertJson(['avg_response_time_hours' => null]);
+});
+
+test('my-stats: week boundary — last week assignment excluded from weekly counts', function () {
+    $lastWeek = now()->startOfWeek()->subDay();
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'status' => 'resolved',
+        'resolved_at' => $lastWeek,
+    ]);
+    TicketAssignee::forceCreate([
+        'ticket_id' => $ticket->id,
+        'user_id' => $this->user->id,
+        'assigned_at' => $lastWeek,
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/dashboard/my-stats', $this->headers);
+
+    $response->assertOk()
+        ->assertJson([
+            'assigned_count' => 1,
+            'resolved_count' => 1,
+            'assigned_this_week' => 0,
+            'resolved_this_week' => 0,
+        ]);
+
+    $trend = $response->json('weekly_trend');
+    foreach ($trend as $day) {
+        expect($day['assigned'])->toBe(0);
+        expect($day['resolved'])->toBe(0);
+    }
 });
 
 // === Empty organization ===
@@ -647,8 +695,10 @@ test('all endpoints return empty/zero for org with no data', function () {
         ->assertJson([
             'assigned_count' => 0,
             'resolved_count' => 0,
+            'assigned_this_week' => 0,
+            'resolved_this_week' => 0,
             'resolution_rate' => null,
             'avg_response_time_hours' => null,
         ]);
-    expect($myStats->json('daily_assigned'))->toHaveCount(7);
+    expect($myStats->json('weekly_trend'))->toHaveCount(7);
 });
