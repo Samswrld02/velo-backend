@@ -358,8 +358,8 @@ test('index returns recent bulk operations', function () {
     expect($data[0]['operation_type'])->toBe('bulk_update');
 });
 
-test('index excludes expired operations', function () {
-    BulkOperation::create([
+test('index includes expired but recently created operations', function () {
+    $bulkOp = BulkOperation::create([
         'organization_id' => $this->org->id,
         'actor_id' => $this->user->id,
         'actor_name' => $this->user->name,
@@ -375,10 +375,99 @@ test('index excludes expired operations', function () {
         ->getJson('/api/v1/bulk-operations', ['X-Organization-Id' => $this->org->id]);
 
     $response->assertOk();
+    $data = $response->json();
+    expect($data)->toHaveCount(1);
+    expect($data[0]['can_undo'])->toBeFalse();
+});
+
+test('index excludes operations older than 24 hours', function () {
+    $bulkOp = BulkOperation::create([
+        'organization_id' => $this->org->id,
+        'actor_id' => $this->user->id,
+        'actor_name' => $this->user->name,
+        'operation_type' => 'bulk_update',
+        'action' => 'status',
+        'ticket_ids' => ['fake-id'],
+        'snapshot' => [],
+        'is_undoable' => true,
+        'expires_at' => now()->subHours(25),
+    ]);
+
+    // Backdate created_at beyond the 24-hour window
+    BulkOperation::where('id', $bulkOp->id)->update(['created_at' => now()->subHours(25)]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/bulk-operations', ['X-Organization-Id' => $this->org->id]);
+
+    $response->assertOk();
     expect($response->json())->toHaveCount(0);
+});
+
+test('index excludes other organizations operations', function () {
+    $otherOrg = Organization::factory()->create();
+
+    BulkOperation::create([
+        'organization_id' => $otherOrg->id,
+        'actor_id' => $this->user->id,
+        'actor_name' => $this->user->name,
+        'operation_type' => 'bulk_update',
+        'action' => 'status',
+        'ticket_ids' => ['fake-id'],
+        'snapshot' => [],
+        'is_undoable' => true,
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/bulk-operations', ['X-Organization-Id' => $this->org->id]);
+
+    $response->assertOk();
+    expect($response->json())->toHaveCount(0);
+});
+
+test('undo skips deleted tickets gracefully', function () {
+    Event::fake([TicketUpdated::class]);
+
+    $ticket1 = createBulkTicket(['status' => TicketStatus::New]);
+    $ticket2 = createBulkTicket(['status' => TicketStatus::InProgress]);
+
+    $response = $this->actingAs($this->user)
+        ->postJson('/api/v1/tickets/bulk', [
+            'ticket_ids' => [$ticket1->id, $ticket2->id],
+            'action' => 'status',
+            'status' => 'closed',
+        ], ['X-Organization-Id' => $this->org->id]);
+
+    $bulkOpId = $response->json('bulk_operation_id');
+
+    // Delete one ticket before undo
+    $ticket1->delete();
+
+    $this->actingAs($this->user)
+        ->deleteJson("/api/v1/bulk-operations/{$bulkOpId}", [], ['X-Organization-Id' => $this->org->id])
+        ->assertOk();
+
+    // Surviving ticket should be restored
+    $ticket2->refresh();
+    expect($ticket2->status)->toBe(TicketStatus::InProgress);
 });
 
 test('unauthenticated index returns 401', function () {
     $this->getJson('/api/v1/bulk-operations', ['X-Organization-Id' => $this->org->id])
+        ->assertUnauthorized();
+});
+
+test('unauthenticated destroy returns 401', function () {
+    $bulkOp = BulkOperation::create([
+        'organization_id' => $this->org->id,
+        'actor_id' => $this->user->id,
+        'actor_name' => $this->user->name,
+        'operation_type' => 'bulk_update',
+        'action' => 'status',
+        'ticket_ids' => ['fake-id'],
+        'snapshot' => [],
+        'is_undoable' => true,
+    ]);
+
+    $this->deleteJson("/api/v1/bulk-operations/{$bulkOp->id}", [], ['X-Organization-Id' => $this->org->id])
         ->assertUnauthorized();
 });

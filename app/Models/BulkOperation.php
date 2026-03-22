@@ -36,6 +36,7 @@ class BulkOperation extends Model
 
         static::creating(function (self $model): void {
             $model->created_at ??= now();
+            $model->expires_at ??= now()->addHours(24);
         });
     }
 

@@ -212,10 +212,22 @@ class TicketBulkController extends Controller
             TicketUpdated::dispatch($targetTicket->id, $targetTicket->organization_id, 'updated');
         });
 
+        $bulkOperation = BulkOperation::create([
+            'organization_id' => $organizationId,
+            'actor_id' => $user->id,
+            'actor_name' => $user->name,
+            'operation_type' => 'bulk_merge',
+            'action' => 'merge',
+            'ticket_ids' => array_merge([$targetTicket->id], $sourceTickets->pluck('id')->toArray()),
+            'snapshot' => [],
+            'is_undoable' => false,
+        ]);
+
         return response()->json([
             'message' => "{$sourceTickets->count()} ticket(s) samengevoegd naar #{$targetTicket->ticket_number}.",
             'target_ticket_id' => $targetTicket->id,
             'merged_count' => $sourceTickets->count(),
+            'bulk_operation_id' => $bulkOperation->id,
         ]);
     }
 

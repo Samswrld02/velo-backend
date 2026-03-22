@@ -31,7 +31,7 @@ class BulkOperationController extends Controller
         $organizationId = app('current_organization_id');
 
         $operations = BulkOperation::where('organization_id', $organizationId)
-            ->where('expires_at', '>', now())
+            ->where('created_at', '>=', now()->subHours(24))
             ->orderByDesc('created_at')
             ->limit(20)
             ->get();
@@ -53,21 +53,19 @@ class BulkOperationController extends Controller
             ], 422);
         }
 
-        if ($bulkOperation->reverted_at !== null) {
-            return response()->json([
-                'message' => 'Deze bewerking is al ongedaan gemaakt.',
-            ], 422);
-        }
-
-        if ($bulkOperation->expires_at->isPast()) {
-            return response()->json([
-                'message' => 'De periode om deze bewerking ongedaan te maken is verlopen.',
-            ], 422);
-        }
-
         $user = $request->user();
 
         DB::transaction(function () use ($bulkOperation, $user, $organizationId) {
+            $bulkOperation = BulkOperation::lockForUpdate()->find($bulkOperation->id);
+
+            if ($bulkOperation->reverted_at !== null) {
+                abort(422, 'Deze bewerking is al ongedaan gemaakt.');
+            }
+
+            if ($bulkOperation->expires_at->isPast()) {
+                abort(422, 'De periode om deze bewerking ongedaan te maken is verlopen.');
+            }
+
             $snapshot = $bulkOperation->snapshot;
 
             foreach ($bulkOperation->ticket_ids as $ticketId) {
@@ -136,11 +134,11 @@ class BulkOperationController extends Controller
         TicketAssignee::where('ticket_id', $ticket->id)->delete();
 
         $previousAssigneeIds = $snapshot['assignee_ids'] ?? [];
-        foreach ($previousAssigneeIds as $userId) {
-            TicketAssignee::create([
+        if (! empty($previousAssigneeIds)) {
+            TicketAssignee::insert(array_map(fn (string $userId) => [
                 'ticket_id' => $ticket->id,
                 'user_id' => $userId,
-            ]);
+            ], $previousAssigneeIds));
         }
     }
 }
