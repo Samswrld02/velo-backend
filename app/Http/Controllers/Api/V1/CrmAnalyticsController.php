@@ -27,7 +27,7 @@ class CrmAnalyticsController extends Controller
                 'won_count' => 0,
                 'lost_count' => 0,
                 'open_count' => 0,
-                'win_rate' => 0.0,
+                'win_rate' => null,
                 'avg_days_to_close' => null,
             ];
             $pipelines[] = $pipeline;
@@ -45,42 +45,51 @@ class CrmAnalyticsController extends Controller
     private function fetchFunnel(string $orgId, ?string $pipelineId): array
     {
         $dwellExpr = $this->secondsDiffExpression(
-            'crm_deals.stage_changed_at',
+            'd.stage_changed_at',
             $this->currentTimestampExpression(),
         );
 
-        $query = DB::table('crm_deals')
-            ->join('crm_pipeline_stages', 'crm_deals.stage_id', '=', 'crm_pipeline_stages.id')
-            ->join('crm_pipelines', 'crm_deals.pipeline_id', '=', 'crm_pipelines.id')
-            ->where('crm_deals.organization_id', $orgId);
+        $query = DB::table('crm_pipeline_stages as s')
+            ->join('crm_pipelines as p', function ($join) use ($orgId) {
+                $join->on('p.id', '=', 's.pipeline_id')
+                    ->where('p.organization_id', '=', $orgId);
+            })
+            ->leftJoin('crm_deals as d', function ($join) use ($orgId) {
+                $join->on('d.stage_id', '=', 's.id')
+                    ->where('d.organization_id', '=', $orgId);
+            });
 
         if ($pipelineId) {
-            $query->where('crm_deals.pipeline_id', $pipelineId);
+            $query->where('s.pipeline_id', $pipelineId);
         }
 
         $rows = $query->select(
-            'crm_pipelines.id as pipeline_id',
-            'crm_pipelines.name as pipeline_name',
-            'crm_pipeline_stages.id as stage_id',
-            'crm_pipeline_stages.name as stage_name',
-            'crm_pipeline_stages.order_index',
-            'crm_pipeline_stages.is_won',
-            'crm_pipeline_stages.is_lost',
-            DB::raw('COUNT(*) as deal_count'),
-            DB::raw('COALESCE(SUM(crm_deals.value), 0) as total_value'),
-            DB::raw("AVG(CASE WHEN crm_deals.stage_changed_at IS NOT NULL THEN {$dwellExpr} ELSE NULL END) as avg_dwell_seconds"),
+            'p.id as pipeline_id',
+            'p.name as pipeline_name',
+            'p.is_default',
+            's.id as stage_id',
+            's.name as stage_name',
+            's.order_index',
+            's.is_won',
+            's.is_lost',
+            's.color',
+            DB::raw('COUNT(d.id) as deal_count'),
+            DB::raw('COALESCE(SUM(d.value), 0) as total_value'),
+            DB::raw("AVG(CASE WHEN d.stage_changed_at IS NOT NULL THEN {$dwellExpr} ELSE NULL END) as avg_dwell_seconds"),
         )
             ->groupBy(
-                'crm_pipelines.id',
-                'crm_pipelines.name',
-                'crm_pipeline_stages.id',
-                'crm_pipeline_stages.name',
-                'crm_pipeline_stages.order_index',
-                'crm_pipeline_stages.is_won',
-                'crm_pipeline_stages.is_lost',
+                'p.id',
+                'p.name',
+                'p.is_default',
+                's.id',
+                's.name',
+                's.order_index',
+                's.is_won',
+                's.is_lost',
+                's.color',
             )
-            ->orderBy('crm_pipelines.name')
-            ->orderBy('crm_pipeline_stages.order_index')
+            ->orderBy('p.name')
+            ->orderBy('s.order_index')
             ->get();
 
         $pipelines = [];
@@ -89,6 +98,7 @@ class CrmAnalyticsController extends Controller
                 $pipelines[$row->pipeline_id] = [
                     'id' => $row->pipeline_id,
                     'name' => $row->pipeline_name,
+                    'is_default' => (bool) $row->is_default,
                     'stages' => [],
                 ];
             }
@@ -98,6 +108,7 @@ class CrmAnalyticsController extends Controller
                 'order_index' => (int) $row->order_index,
                 'is_won' => (bool) $row->is_won,
                 'is_lost' => (bool) $row->is_lost,
+                'color' => $row->color,
                 'deal_count' => (int) $row->deal_count,
                 'total_value' => round((float) $row->total_value, 2),
                 'avg_dwell_days' => $row->avg_dwell_seconds !== null
@@ -144,7 +155,7 @@ class CrmAnalyticsController extends Controller
                 'won_count' => $won,
                 'lost_count' => $lost,
                 'open_count' => (int) $row->open_count,
-                'win_rate' => $decided > 0 ? round($won / $decided, 2) : 0.0,
+                'win_rate' => $decided > 0 ? round($won / $decided, 2) : null,
                 'avg_days_to_close' => $row->avg_close_seconds !== null
                     ? round((float) $row->avg_close_seconds / 86400, 1)
                     : null,
@@ -155,14 +166,15 @@ class CrmAnalyticsController extends Controller
     }
 
     /**
-     * @return list<array{owner_id: string|null, owner_name: string|null, deal_count: int, total_value: float, won_count: int, lost_count: int, open_count: int, win_rate: float}>
+     * @return list<array{owner_id: string, owner_name: string, deal_count: int, total_value: float, won_count: int, lost_count: int, open_count: int, win_rate: float|null}>
      */
     private function fetchByOwner(string $orgId, ?string $pipelineId): array
     {
         $query = DB::table('crm_deals')
             ->join('crm_pipeline_stages', 'crm_deals.stage_id', '=', 'crm_pipeline_stages.id')
-            ->leftJoin('users', 'crm_deals.owner_id', '=', 'users.id')
-            ->where('crm_deals.organization_id', $orgId);
+            ->join('users', 'crm_deals.owner_id', '=', 'users.id')
+            ->where('crm_deals.organization_id', $orgId)
+            ->whereNotNull('crm_deals.owner_id');
 
         if ($pipelineId) {
             $query->where('crm_deals.pipeline_id', $pipelineId);
@@ -178,7 +190,7 @@ class CrmAnalyticsController extends Controller
             DB::raw('SUM(CASE WHEN crm_pipeline_stages.is_won = 0 AND crm_pipeline_stages.is_lost = 0 THEN 1 ELSE 0 END) as open_count'),
         )
             ->groupBy('crm_deals.owner_id', 'users.name')
-            ->orderByDesc('deal_count')
+            ->orderByDesc('won_count')
             ->get();
 
         return $rows->map(function ($row) {
@@ -194,7 +206,7 @@ class CrmAnalyticsController extends Controller
                 'won_count' => $won,
                 'lost_count' => $lost,
                 'open_count' => (int) $row->open_count,
-                'win_rate' => $decided > 0 ? round($won / $decided, 2) : 0.0,
+                'win_rate' => $decided > 0 ? round($won / $decided, 2) : null,
             ];
         })->values()->all();
     }

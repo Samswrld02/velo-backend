@@ -56,13 +56,25 @@ test('missing organization header returns 422', function () {
 
 // --- Empty State ---
 
-test('returns empty pipelines and by_owner when no deals exist', function () {
+test('returns pipelines with empty stages and empty by_owner when no deals exist', function () {
     $response = $this->actingAs($this->user)
         ->getJson('/api/v1/crm/analytics', $this->headers);
 
     $response->assertOk()
-        ->assertJsonPath('pipelines', [])
         ->assertJsonPath('by_owner', []);
+
+    $pipeline = $response->json('pipelines.0');
+    expect($pipeline['id'])->toBe($this->pipeline->id);
+    expect($pipeline['name'])->toBe('Sales');
+    expect($pipeline['is_default'])->toBeBool();
+    expect(count($pipeline['stages']))->toBe(4);
+
+    // All stages should have zero deals
+    foreach ($pipeline['stages'] as $stage) {
+        expect($stage['deal_count'])->toBe(0);
+        expect($stage['total_value'])->toEqual(0.0);
+        expect($stage['avg_dwell_days'])->toBeNull();
+    }
 });
 
 // --- Funnel ---
@@ -130,6 +142,45 @@ test('funnel stages are ordered by order_index', function () {
     $stages = $response->json('pipelines.0.stages');
     expect($stages[0]['name'])->toBe('Lead');
     expect($stages[1]['name'])->toBe('Negotiation');
+});
+
+test('funnel includes all stages even those with zero deals', function () {
+    // Only add deals to the Lead stage — other stages should still appear
+    CrmDeal::factory()->create([
+        'organization_id' => $this->org->id,
+        'pipeline_id' => $this->pipeline->id,
+        'stage_id' => $this->leadStage->id,
+        'value' => 500.00,
+        'stage_changed_at' => now()->subDays(1),
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/crm/analytics', $this->headers);
+
+    $response->assertOk();
+
+    $stages = $response->json('pipelines.0.stages');
+    // All 4 stages (Lead, Negotiation, Won, Lost) must appear
+    expect(count($stages))->toBe(4);
+
+    $stageNames = collect($stages)->pluck('name')->all();
+    expect($stageNames)->toContain('Lead', 'Negotiation', 'Won', 'Lost');
+
+    // Lead has 1 deal
+    $lead = collect($stages)->firstWhere('name', 'Lead');
+    expect($lead['deal_count'])->toBe(1);
+    expect($lead['total_value'])->toEqual(500.0);
+
+    // Other stages have 0 deals
+    $negotiation = collect($stages)->firstWhere('name', 'Negotiation');
+    expect($negotiation['deal_count'])->toBe(0);
+    expect($negotiation['total_value'])->toEqual(0.0);
+
+    $won = collect($stages)->firstWhere('name', 'Won');
+    expect($won['deal_count'])->toBe(0);
+
+    $lost = collect($stages)->firstWhere('name', 'Lost');
+    expect($lost['deal_count'])->toBe(0);
 });
 
 test('funnel calculates avg_dwell_days for deals in stage', function () {
@@ -226,7 +277,7 @@ test('velocity returns null avg_days_to_close when no won deals', function () {
 
     $velocity = $response->json('pipelines.0.velocity');
     expect($velocity['avg_days_to_close'])->toBeNull();
-    expect($velocity['win_rate'])->toEqual(0.0);
+    expect($velocity['win_rate'])->toBeNull();
 });
 
 // --- By Owner ---
@@ -305,7 +356,9 @@ test('by_owner calculates win rate per owner', function () {
     expect($ownerData['win_rate'])->toEqual(0.75);
 });
 
-test('deals without owner are grouped under null owner', function () {
+test('deals without owner are excluded from by_owner', function () {
+    $owner = User::factory()->create(['name' => 'Charlie']);
+
     CrmDeal::factory()->create([
         'organization_id' => $this->org->id,
         'pipeline_id' => $this->pipeline->id,
@@ -314,14 +367,23 @@ test('deals without owner are grouped under null owner', function () {
         'value' => 2000.00,
         'stage_changed_at' => now(),
     ]);
+    CrmDeal::factory()->create([
+        'organization_id' => $this->org->id,
+        'pipeline_id' => $this->pipeline->id,
+        'stage_id' => $this->leadStage->id,
+        'owner_id' => $owner->id,
+        'value' => 3000.00,
+        'stage_changed_at' => now(),
+    ]);
 
     $response = $this->actingAs($this->user)
         ->getJson('/api/v1/crm/analytics', $this->headers);
 
     $byOwner = $response->json('by_owner');
+    // Only the owned deal should appear; null-owner deal is excluded
     expect(count($byOwner))->toBe(1);
-    expect($byOwner[0]['owner_id'])->toBeNull();
-    expect($byOwner[0]['owner_name'])->toBeNull();
+    expect($byOwner[0]['owner_id'])->toBe($owner->id);
+    expect($byOwner[0]['owner_name'])->toBe('Charlie');
     expect($byOwner[0]['deal_count'])->toBe(1);
 });
 
@@ -430,6 +492,7 @@ test('response has correct structure', function () {
                 [
                     'id',
                     'name',
+                    'is_default',
                     'stages' => [
                         [
                             'id',
@@ -437,6 +500,7 @@ test('response has correct structure', function () {
                             'order_index',
                             'is_won',
                             'is_lost',
+                            'color',
                             'deal_count',
                             'total_value',
                             'avg_dwell_days',
