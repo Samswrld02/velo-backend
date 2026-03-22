@@ -4,11 +4,13 @@ use App\Enums\TicketStatus;
 use App\Events\NotificationCreated;
 use App\Events\TicketUpdated;
 use App\Jobs\CheckSlaDeadlinesJob;
+use App\Jobs\SendSlaWarningEmailJob;
 use App\Models\CronExecutionLog;
 use App\Models\CronJob;
 use App\Models\Notification;
 use App\Models\Ticket;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Queue;
 
 beforeEach(function () {
     Event::fake([TicketUpdated::class, NotificationCreated::class]);
@@ -206,4 +208,119 @@ test('processes more than 100 tickets via chunking', function () {
 
     expect(Ticket::withoutGlobalScopes()->where('sla_breached', true)->count())->toBe(105);
     expect(Notification::count())->toBe(105);
+});
+
+// --- SLA Warning Phase Tests ---
+
+test('sends sla_warning notification for ticket within 30-minute window', function () {
+    Queue::fake([SendSlaWarningEmailJob::class]);
+
+    $ticket = Ticket::factory()->create([
+        'sla_deadline' => now()->addMinutes(20),
+        'sla_breached' => false,
+        'sla_warning_sent_at' => null,
+        'status' => TicketStatus::InProgress,
+    ]);
+
+    (new CheckSlaDeadlinesJob)->handle();
+
+    $ticket->refresh();
+    expect($ticket->sla_warning_sent_at)->not->toBeNull();
+    expect(Notification::count())->toBe(1);
+
+    $notification = Notification::first();
+    expect($notification->type)->toBe('sla_warning');
+    expect($notification->ticket_id)->toBe($ticket->id);
+
+    Queue::assertPushed(SendSlaWarningEmailJob::class, function ($job) use ($ticket) {
+        return $job->ticketId === $ticket->id;
+    });
+});
+
+test('skips warning for ticket with sla_warning already sent', function () {
+    Queue::fake([SendSlaWarningEmailJob::class]);
+
+    Ticket::factory()->create([
+        'sla_deadline' => now()->addMinutes(20),
+        'sla_breached' => false,
+        'sla_warning_sent_at' => now()->subMinutes(10),
+        'status' => TicketStatus::InProgress,
+    ]);
+
+    (new CheckSlaDeadlinesJob)->handle();
+
+    expect(Notification::count())->toBe(0);
+    Queue::assertNothingPushed();
+});
+
+test('skips warning for ticket with deadline more than 30 minutes away', function () {
+    Queue::fake([SendSlaWarningEmailJob::class]);
+
+    Ticket::factory()->create([
+        'sla_deadline' => now()->addHour(),
+        'sla_breached' => false,
+        'sla_warning_sent_at' => null,
+        'status' => TicketStatus::New,
+    ]);
+
+    (new CheckSlaDeadlinesJob)->handle();
+
+    expect(Notification::count())->toBe(0);
+    Queue::assertNothingPushed();
+});
+
+test('skips warning for resolved or closed tickets', function () {
+    Queue::fake([SendSlaWarningEmailJob::class]);
+
+    Ticket::factory()->create([
+        'sla_deadline' => now()->addMinutes(20),
+        'sla_breached' => false,
+        'sla_warning_sent_at' => null,
+        'status' => TicketStatus::Resolved,
+    ]);
+
+    Ticket::factory()->create([
+        'sla_deadline' => now()->addMinutes(20),
+        'sla_breached' => false,
+        'sla_warning_sent_at' => null,
+        'status' => TicketStatus::Closed,
+    ]);
+
+    (new CheckSlaDeadlinesJob)->handle();
+
+    expect(Notification::count())->toBe(0);
+    Queue::assertNothingPushed();
+});
+
+test('skips warning for already breached tickets', function () {
+    Queue::fake([SendSlaWarningEmailJob::class]);
+
+    Ticket::factory()->create([
+        'sla_deadline' => now()->addMinutes(20),
+        'sla_breached' => true,
+        'sla_warning_sent_at' => null,
+        'status' => TicketStatus::InProgress,
+    ]);
+
+    (new CheckSlaDeadlinesJob)->handle();
+
+    expect(Notification::count())->toBe(0);
+    Queue::assertNothingPushed();
+});
+
+test('warning idempotency — running twice does not double-warn', function () {
+    Queue::fake([SendSlaWarningEmailJob::class]);
+
+    Ticket::factory()->create([
+        'sla_deadline' => now()->addMinutes(20),
+        'sla_breached' => false,
+        'sla_warning_sent_at' => null,
+        'status' => TicketStatus::InProgress,
+    ]);
+
+    (new CheckSlaDeadlinesJob)->handle();
+    (new CheckSlaDeadlinesJob)->handle();
+
+    expect(Notification::count())->toBe(1);
+    Queue::assertPushed(SendSlaWarningEmailJob::class, 1);
 });

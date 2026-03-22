@@ -17,5 +17,14 @@ class CronJobSeeder extends Seeder
                 'is_active' => true,
             ]
         );
+
+        CronJob::firstOrCreate(
+            ['function_name' => 'check_sla_deadlines'],
+            [
+                'name' => 'Check SLA Deadlines',
+                'interval_minutes' => 15,
+                'is_active' => true,
+            ]
+        );
     }
 }
