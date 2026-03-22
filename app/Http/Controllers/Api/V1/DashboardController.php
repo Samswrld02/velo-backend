@@ -119,6 +119,66 @@ class DashboardController extends Controller
     }
 
     /**
+     * GET /dashboard/my-stats — Personal metrics for the authenticated agent.
+     */
+    public function myStats(): JsonResponse
+    {
+        $orgId = app('current_organization_id');
+        $userId = auth()->id();
+
+        $diffExpr = $this->secondsDiffExpression('tickets.created_at', 'tickets.first_response_at');
+
+        $totals = DB::table('ticket_assignees')
+            ->join('tickets', 'ticket_assignees.ticket_id', '=', 'tickets.id')
+            ->where('tickets.organization_id', $orgId)
+            ->where('ticket_assignees.user_id', $userId)
+            ->select(
+                DB::raw('COUNT(DISTINCT ticket_assignees.ticket_id) as assigned_count'),
+                DB::raw("SUM(CASE WHEN tickets.status IN ('resolved', 'closed') THEN 1 ELSE 0 END) as resolved_count"),
+                DB::raw("AVG(CASE WHEN tickets.first_response_at IS NOT NULL THEN {$diffExpr} ELSE NULL END) as avg_response_time_seconds"),
+            )
+            ->first();
+
+        $startOfWeek = now()->startOfWeek();
+        $daily = DB::table('ticket_assignees')
+            ->join('tickets', 'ticket_assignees.ticket_id', '=', 'tickets.id')
+            ->where('tickets.organization_id', $orgId)
+            ->where('ticket_assignees.user_id', $userId)
+            ->whereNotNull('ticket_assignees.assigned_at')
+            ->where('ticket_assignees.assigned_at', '>=', $startOfWeek)
+            ->select(
+                DB::raw('DATE(ticket_assignees.assigned_at) as date'),
+                DB::raw('COUNT(*) as count'),
+            )
+            ->groupBy('date')
+            ->pluck('count', 'date');
+
+        $trend = [];
+        for ($i = 0; $i < 7; $i++) {
+            $date = $startOfWeek->copy()->addDays($i)->toDateString();
+            $trend[] = [
+                'date' => $date,
+                'count' => (int) ($daily[$date] ?? 0),
+            ];
+        }
+
+        $assignedCount = (int) $totals->assigned_count;
+        $resolvedCount = (int) $totals->resolved_count;
+
+        return response()->json([
+            'assigned_count' => $assignedCount,
+            'resolved_count' => $resolvedCount,
+            'resolution_rate' => $assignedCount > 0
+                ? round($resolvedCount / $assignedCount * 100, 1)
+                : null,
+            'avg_response_time_hours' => $totals->avg_response_time_seconds !== null
+                ? round($totals->avg_response_time_seconds / 3600, 1)
+                : null,
+            'daily_assigned' => $trend,
+        ]);
+    }
+
+    /**
      * GET /dashboard/activity-feed — Last 30 activity_log entries for the current org.
      */
     public function activityFeed(): JsonResponse

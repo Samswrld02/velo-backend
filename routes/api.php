@@ -168,6 +168,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::get('dashboard/trend', [DashboardController::class, 'trend'])->name('dashboard.trend');
             Route::get('dashboard/agent-stats', [DashboardController::class, 'agentStats'])->name('dashboard.agent-stats');
             Route::get('dashboard/activity-feed', [DashboardController::class, 'activityFeed'])->name('dashboard.activity-feed');
+            Route::get('dashboard/my-stats', [DashboardController::class, 'myStats'])->name('dashboard.my-stats');
             // Ticket Export (BE-28)
             Route::get('export/tickets', [ExportController::class, 'tickets'])->name('export.tickets');
 

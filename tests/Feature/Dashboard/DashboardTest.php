@@ -470,6 +470,142 @@ test('activity-feed: returns expected JSON shape', function () {
     expect($entry['created_at'])->toBeString();
 });
 
+// === My Stats Endpoint ===
+
+test('my-stats: unauthenticated request returns 401', function () {
+    $this->getJson('/api/v1/dashboard/my-stats', $this->headers)
+        ->assertUnauthorized();
+});
+
+test('my-stats: missing org header returns 422', function () {
+    $this->actingAs($this->user)
+        ->getJson('/api/v1/dashboard/my-stats')
+        ->assertStatus(422);
+});
+
+test('my-stats: returns zeroes when agent has no assignments', function () {
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/dashboard/my-stats', $this->headers);
+
+    $response->assertOk()
+        ->assertJson([
+            'assigned_count' => 0,
+            'resolved_count' => 0,
+            'resolution_rate' => null,
+            'avg_response_time_hours' => null,
+        ]);
+
+    expect($response->json('daily_assigned'))->toHaveCount(7);
+});
+
+test('my-stats: returns correct assigned and resolved counts', function () {
+    $resolved = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'status' => 'resolved',
+        'created_at' => now()->subHours(3),
+        'first_response_at' => now()->subHours(1),
+    ]);
+    $open = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'status' => 'new',
+    ]);
+
+    TicketAssignee::create(['ticket_id' => $resolved->id, 'user_id' => $this->user->id]);
+    TicketAssignee::create(['ticket_id' => $open->id, 'user_id' => $this->user->id]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/dashboard/my-stats', $this->headers);
+
+    $response->assertOk()
+        ->assertJson([
+            'assigned_count' => 2,
+            'resolved_count' => 1,
+        ]);
+
+    expect($response->json('resolution_rate'))->toEqual(50.0);
+    expect($response->json('avg_response_time_hours'))->toEqual(2.0);
+});
+
+test('my-stats: excludes tickets from other orgs', function () {
+    $otherOrg = Organization::factory()->create();
+    $otherInbox = Inbox::factory()->create(['organization_id' => $otherOrg->id]);
+    $otherContact = Contact::factory()->create(['organization_id' => $otherOrg->id]);
+
+    $otherTicket = Ticket::factory()->create([
+        'organization_id' => $otherOrg->id,
+        'inbox_id' => $otherInbox->id,
+        'requester_id' => $otherContact->id,
+    ]);
+    TicketAssignee::create(['ticket_id' => $otherTicket->id, 'user_id' => $this->user->id]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/dashboard/my-stats', $this->headers);
+
+    $response->assertOk()
+        ->assertJson(['assigned_count' => 0]);
+});
+
+test('my-stats: excludes tickets assigned to other agents', function () {
+    $otherAgent = User::factory()->create();
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+    ]);
+    TicketAssignee::create(['ticket_id' => $ticket->id, 'user_id' => $otherAgent->id]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/dashboard/my-stats', $this->headers);
+
+    $response->assertOk()
+        ->assertJson(['assigned_count' => 0]);
+});
+
+test('my-stats: daily_assigned returns 7 entries for current week', function () {
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+    ]);
+    TicketAssignee::create([
+        'ticket_id' => $ticket->id,
+        'user_id' => $this->user->id,
+        'assigned_at' => now(),
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/dashboard/my-stats', $this->headers);
+
+    $response->assertOk();
+    $daily = $response->json('daily_assigned');
+    expect($daily)->toHaveCount(7);
+
+    $today = now()->toDateString();
+    $todayEntry = collect($daily)->firstWhere('date', $today);
+    expect($todayEntry['count'])->toBe(1);
+});
+
+test('my-stats: returns null avg_response_time_hours when no responses', function () {
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'first_response_at' => null,
+    ]);
+    TicketAssignee::create(['ticket_id' => $ticket->id, 'user_id' => $this->user->id]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/dashboard/my-stats', $this->headers);
+
+    $response->assertOk()
+        ->assertJson(['avg_response_time_hours' => null]);
+});
+
 // === Empty organization ===
 
 test('all endpoints return empty/zero for org with no data', function () {
@@ -504,4 +640,15 @@ test('all endpoints return empty/zero for org with no data', function () {
     $feed = $this->actingAs($this->user)
         ->getJson('/api/v1/dashboard/activity-feed', $this->headers);
     $feed->assertOk()->assertExactJson([]);
+
+    $myStats = $this->actingAs($this->user)
+        ->getJson('/api/v1/dashboard/my-stats', $this->headers);
+    $myStats->assertOk()
+        ->assertJson([
+            'assigned_count' => 0,
+            'resolved_count' => 0,
+            'resolution_rate' => null,
+            'avg_response_time_hours' => null,
+        ]);
+    expect($myStats->json('daily_assigned'))->toHaveCount(7);
 });
