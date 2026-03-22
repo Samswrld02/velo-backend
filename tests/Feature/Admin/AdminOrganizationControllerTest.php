@@ -333,3 +333,66 @@ test('removeUser writes security audit log', function () {
         'resource_id' => $this->org->id,
     ]);
 });
+
+// --- List Users ---
+
+test('listUsers returns 401 for unauthenticated requests', function () {
+    $this->getJson("/api/v1/admin/organizations/{$this->org->id}/users", $this->headers)
+        ->assertUnauthorized();
+});
+
+test('listUsers returns 403 for non-admin users', function () {
+    $this->actingAs($this->regularUser)
+        ->getJson("/api/v1/admin/organizations/{$this->org->id}/users", $this->headers)
+        ->assertForbidden();
+});
+
+test('listUsers returns members of the specified organization', function () {
+    $response = $this->actingAs($this->admin)
+        ->getJson("/api/v1/admin/organizations/{$this->org->id}/users", $this->headers);
+
+    $response->assertOk();
+    expect($response->json())->toHaveCount(2);
+});
+
+test('listUsers includes is_admin field from roles', function () {
+    $response = $this->actingAs($this->admin)
+        ->getJson("/api/v1/admin/organizations/{$this->org->id}/users", $this->headers);
+
+    $response->assertOk();
+
+    $adminEntry = collect($response->json())->firstWhere('id', $this->admin->id);
+    expect($adminEntry['is_admin'])->toBeTrue();
+
+    $userEntry = collect($response->json())->firstWhere('id', $this->regularUser->id);
+    expect($userEntry['is_admin'])->toBeFalse();
+});
+
+test('listUsers returns only members of the specified organization', function () {
+    $otherOrg = Organization::factory()->create();
+    $otherUser = User::factory()->create();
+    OrganizationUser::create(['organization_id' => $otherOrg->id, 'user_id' => $otherUser->id]);
+
+    $response = $this->actingAs($this->admin)
+        ->getJson("/api/v1/admin/organizations/{$this->org->id}/users", $this->headers);
+
+    $response->assertOk();
+    $ids = collect($response->json())->pluck('id');
+    expect($ids)->not->toContain($otherUser->id);
+});
+
+test('listUsers returns empty array for organization with no members', function () {
+    $emptyOrg = Organization::factory()->create();
+
+    $response = $this->actingAs($this->admin)
+        ->getJson("/api/v1/admin/organizations/{$emptyOrg->id}/users", $this->headers);
+
+    $response->assertOk();
+    expect($response->json())->toBeEmpty();
+});
+
+test('listUsers returns 404 for non-existent organization', function () {
+    $this->actingAs($this->admin)
+        ->getJson('/api/v1/admin/organizations/non-existent-id/users', $this->headers)
+        ->assertNotFound();
+});
