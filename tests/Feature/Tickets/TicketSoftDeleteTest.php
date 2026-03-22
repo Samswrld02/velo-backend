@@ -160,6 +160,19 @@ test('user without inbox access cannot restore ticket', function () {
         ->assertForbidden();
 });
 
+test('restore returns 422 for a ticket that is not soft-deleted', function () {
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+    ]);
+
+    $this->actingAs($this->user)
+        ->postJson("/api/v1/tickets/{$ticket->id}/restore", [], $this->headers)
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'Dit ticket is niet verwijderd.');
+});
+
 test('admin can restore ticket without inbox access via Gate::before bypass', function () {
     $admin = User::factory()->create();
     UserRole::create(['user_id' => $admin->id, 'role' => AppRole::Admin]);

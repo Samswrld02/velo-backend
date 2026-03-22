@@ -101,6 +101,15 @@ test('deleted_at is included in contact resource response', function () {
         ->assertJsonPath('deleted_at', null);
 });
 
+test('restore returns 422 for a contact that is not soft-deleted', function () {
+    $contact = Contact::factory()->create(['organization_id' => $this->org->id]);
+
+    $this->actingAs($this->user)
+        ->postJson("/api/v1/contacts/{$contact->id}/restore", [], $this->headers)
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'Dit contact is niet verwijderd.');
+});
+
 test('soft-deleting contact sets ticket requester_id to null', function () {
     $inbox = Inbox::factory()->create(['organization_id' => $this->org->id]);
     InboxUser::create(['inbox_id' => $inbox->id, 'user_id' => $this->user->id]);

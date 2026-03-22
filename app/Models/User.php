@@ -52,6 +52,7 @@ class User extends Authenticatable
             'password' => 'hashed',
             'active' => 'boolean',
             'preferences' => 'array',
+            'deleted_at' => 'datetime',
         ];
     }
 

@@ -84,11 +84,17 @@ class ContactController extends Controller
         return response()->noContent();
     }
 
-    public function restore(string $id): ContactResource
+    public function restore(string $id): ContactResource|JsonResponse
     {
         $contact = Contact::withTrashed()->findOrFail($id);
         $this->ensureOrganizationScope($contact);
         $this->authorize('restore', $contact);
+
+        if (! $contact->trashed()) {
+            return response()->json([
+                'message' => 'Dit contact is niet verwijderd.',
+            ], 422);
+        }
 
         $contact->restore();
 

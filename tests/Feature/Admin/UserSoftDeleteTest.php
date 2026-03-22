@@ -116,6 +116,25 @@ test('non-admin cannot restore a user', function () {
         ->assertForbidden();
 });
 
+test('restore returns 422 for a user that is not soft-deleted', function () {
+    $this->actingAs($this->admin)
+        ->postJson("/api/v1/admin/users/{$this->regularUser->id}/restore", [], $this->headers)
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'Deze gebruiker is niet verwijderd.');
+});
+
+test('restore returns 422 for a suspended but not deleted user and does not reactivate', function () {
+    $this->regularUser->update(['active' => false]);
+
+    $this->actingAs($this->admin)
+        ->postJson("/api/v1/admin/users/{$this->regularUser->id}/restore", [], $this->headers)
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'Deze gebruiker is niet verwijderd.');
+
+    // Ensure the user was NOT reactivated
+    expect($this->regularUser->fresh()->active)->toBeFalse();
+});
+
 test('deleted_at is included in user resource response', function () {
     $response = $this->actingAs($this->admin)
         ->getJson('/api/v1/admin/users', $this->headers);

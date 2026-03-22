@@ -147,16 +147,18 @@ class UserRoleController extends Controller
             ], 422);
         }
 
-        $user->update(['active' => false]);
-        $user->delete();
+        DB::transaction(function () use ($user, $request): void {
+            $user->update(['active' => false]);
+            $user->delete();
 
-        $this->logAdminAction(
-            $request,
-            'admin.user.deleted',
-            'user',
-            $user->id,
-            ['email' => $user->email],
-        );
+            $this->logAdminAction(
+                $request,
+                'admin.user.deleted',
+                'user',
+                $user->id,
+                ['email' => $user->email],
+            );
+        });
 
         return response()->noContent();
     }
@@ -168,6 +170,12 @@ class UserRoleController extends Controller
     {
         $user = User::withTrashed()->findOrFail($id);
         $this->authorize('restore', $user);
+
+        if (! $user->trashed()) {
+            return response()->json([
+                'message' => 'Deze gebruiker is niet verwijderd.',
+            ], 422);
+        }
 
         $user->restore();
         $user->update(['active' => true]);
