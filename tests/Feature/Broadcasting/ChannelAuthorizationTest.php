@@ -164,6 +164,15 @@ test('presence ticket channel rejects non-inbox-member', function () {
         ->assertForbidden();
 });
 
+test('presence ticket channel returns 403 for non-existent ticket', function () {
+    $this->actingAs($this->user)
+        ->postJson('/broadcasting/auth', [
+            'channel_name' => 'presence-ticket.00000000-0000-0000-0000-000000000000',
+            'socket_id' => '12345.67890',
+        ])
+        ->assertForbidden();
+});
+
 // --- user.{userId} channel ---
 
 test('user channel allows own user', function () {
