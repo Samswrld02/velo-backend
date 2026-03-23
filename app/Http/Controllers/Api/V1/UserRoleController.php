@@ -16,6 +16,8 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Spatie\QueryBuilder\AllowedFilter;
+use Spatie\QueryBuilder\QueryBuilder;
 
 class UserRoleController extends Controller
 {
@@ -26,7 +28,15 @@ class UserRoleController extends Controller
     {
         $this->authorize('viewAny', User::class);
 
-        $users = User::query()
+        $users = QueryBuilder::for(User::class)
+            ->allowedFilters([
+                AllowedFilter::callback('search', function ($query, $value): void {
+                    $query->where(function ($q) use ($value): void {
+                        $q->where('name', 'like', "%{$value}%")
+                            ->orWhere('email', 'like', "%{$value}%");
+                    });
+                }),
+            ])
             ->with('roles')
             ->orderBy('name')
             ->paginate(min($request->integer('per_page', 25), 100));
