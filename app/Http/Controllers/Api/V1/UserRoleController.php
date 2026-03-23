@@ -16,6 +16,8 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Spatie\QueryBuilder\AllowedFilter;
+use Spatie\QueryBuilder\QueryBuilder;
 
 class UserRoleController extends Controller
 {
@@ -26,7 +28,18 @@ class UserRoleController extends Controller
     {
         $this->authorize('viewAny', User::class);
 
-        $users = User::query()
+        $users = QueryBuilder::for(User::class)
+            ->allowedFilters([
+                // MySQL uses backslash as the default ESCAPE character for LIKE patterns.
+                // This escaping relies on that default behaviour (no explicit ESCAPE clause needed).
+                AllowedFilter::callback('search', function ($query, $value): void {
+                    $safe = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
+                    $query->where(function ($q) use ($safe): void {
+                        $q->where('name', 'like', "%{$safe}%")
+                            ->orWhere('email', 'like', "%{$safe}%");
+                    });
+                }),
+            ])
             ->with('roles')
             ->orderBy('name')
             ->paginate(min($request->integer('per_page', 25), 100));
