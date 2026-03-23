@@ -36,12 +36,19 @@ class GmailOAuthController extends Controller
         }
 
         $credentials = $inbox->gmail_credentials ?? [];
+        $clientId = $credentials['client_id'] ?? config('services.google.client_id');
+        $clientSecret = $credentials['client_secret'] ?? config('services.google.client_secret');
 
-        if (empty($credentials['client_id']) || empty($credentials['client_secret'])) {
+        if (empty($clientId) || empty($clientSecret)) {
             return response()->json([
                 'message' => 'Gmail client-credentials zijn niet geconfigureerd voor dit postvak.',
             ], 422);
         }
+
+        $credentials = array_merge($credentials, [
+            'client_id' => $clientId,
+            'client_secret' => $clientSecret,
+        ]);
 
         $whitelisted = OAuthRedirectWhitelist::where('uri', $validated['redirect_uri'])
             ->where('is_active', true)
