@@ -1,0 +1,62 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Support\Facades\Log;
+use Symfony\Component\Process\Process;
+
+class ClaudeCodeService
+{
+    private string $sshHost;
+
+    private string $sshPort;
+
+    private string $sshUser;
+
+    private string $sshKeyPath;
+
+    private int $timeout;
+
+    public function __construct()
+    {
+        $config = config('services.claude_code');
+        $this->sshHost = $config['ssh_host'] ?? '';
+        $this->sshPort = $config['ssh_port'] ?? '22';
+        $this->sshUser = $config['ssh_user'] ?? '';
+        $this->sshKeyPath = $config['ssh_key_path'] ?? '';
+        $this->timeout = (int) ($config['timeout'] ?? 60);
+    }
+
+    private function ensureConfig(): void
+    {
+        if ($this->sshHost === '' || $this->sshUser === '' || $this->sshKeyPath === '') {
+            throw new \RuntimeException('Claude Code SSH-configuratie is niet volledig.');
+        }
+    }
+
+    public function ask(string $prompt): string
+    {
+        $this->ensureConfig();
+
+        $process = new Process([
+            'ssh',
+            '-i', $this->sshKeyPath,
+            '-p', $this->sshPort,
+            '-o', 'StrictHostKeyChecking=no',
+            "{$this->sshUser}@{$this->sshHost}",
+            'claude', '--print', '--output-format', 'json',
+        ]);
+
+        $process->setInput($prompt);
+        $process->setTimeout($this->timeout);
+        $process->run();
+
+        if (! $process->isSuccessful()) {
+            Log::warning('Claude Code SSH-aanroep mislukt: '.$process->getErrorOutput());
+
+            throw new \RuntimeException('AI-suggesties konden niet worden opgehaald.');
+        }
+
+        return $process->getOutput();
+    }
+}

@@ -4,35 +4,19 @@ namespace App\Services;
 
 use App\Enums\MessageVisibility;
 use App\Models\Ticket;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class AiService
 {
-    private string $apiKey;
-
-    private string $model;
-
-    public function __construct()
-    {
-        $this->apiKey = config('services.anthropic.api_key') ?? '';
-        $this->model = config('services.anthropic.model') ?? 'claude-sonnet-4-6';
-    }
-
-    private function ensureApiKey(): void
-    {
-        if ($this->apiKey === '') {
-            throw new \RuntimeException('Anthropic API-sleutel niet geconfigureerd.');
-        }
-    }
+    public function __construct(
+        private readonly ClaudeCodeService $claudeCode,
+    ) {}
 
     /**
      * @return list<array{label: string, body: string}>
      */
     public function suggestReplies(Ticket $ticket): array
     {
-        $this->ensureApiKey();
-
         $ticket->loadMissing(['requester']);
         $ticket->setRelation(
             'messages',
@@ -43,25 +27,9 @@ class AiService
         $systemPrompt = $this->buildSystemPrompt($locale);
         $userPrompt = $this->buildUserPrompt($ticket);
 
-        $response = Http::withHeaders([
-            'x-api-key' => $this->apiKey,
-            'anthropic-version' => '2023-06-01',
-        ])->post('https://api.anthropic.com/v1/messages', [
-            'model' => $this->model,
-            'max_tokens' => 1024,
-            'system' => $systemPrompt,
-            'messages' => [
-                ['role' => 'user', 'content' => $userPrompt],
-            ],
-        ]);
+        $output = $this->claudeCode->ask($systemPrompt."\n\n".$userPrompt);
 
-        if (! $response->successful()) {
-            Log::warning('Anthropic API-aanroep mislukt: '.$response->body());
-
-            throw new \RuntimeException('AI-suggesties konden niet worden opgehaald.');
-        }
-
-        return $this->parseResponse($response->json());
+        return $this->parseResponse($output);
     }
 
     private const LOCALE_LABELS = [
@@ -123,12 +91,12 @@ class AiService
     }
 
     /**
-     * @param  array<string, mixed>  $responseData
      * @return list<array{label: string, body: string}>
      */
-    private function parseResponse(array $responseData): array
+    private function parseResponse(string $output): array
     {
-        $text = $responseData['content'][0]['text'] ?? '';
+        $data = json_decode($output, true);
+        $text = $data['result'] ?? '';
 
         // Extract JSON from the response (may be wrapped in markdown code block)
         if (preg_match('/\[.*\]/s', $text, $matches)) {
