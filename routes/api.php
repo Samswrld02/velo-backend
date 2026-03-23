@@ -33,6 +33,7 @@ use App\Http\Controllers\Api\V1\TicketController;
 use App\Http\Controllers\Api\V1\TicketEditorSnapshotController;
 use App\Http\Controllers\Api\V1\TicketMessageController;
 use App\Http\Controllers\Api\V1\TicketNotepadController;
+use App\Http\Controllers\Api\V1\TicketSuggestionController;
 use App\Http\Controllers\Api\V1\TicketTagController;
 use App\Http\Controllers\Api\V1\TrelloCommandController;
 use App\Http\Controllers\Api\V1\TrelloController;
@@ -94,6 +95,9 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::get('tickets/{ticket}/messages', [TicketMessageController::class, 'index'])->name('tickets.messages.index');
             Route::post('tickets/{ticket}/messages', [TicketMessageController::class, 'store'])->name('tickets.messages.store');
             Route::post('tickets/{ticket}/reply', [TicketMessageController::class, 'reply'])->name('tickets.reply');
+            Route::post('tickets/{ticket}/suggest-replies', TicketSuggestionController::class)
+                ->middleware('throttle:30,1')
+                ->name('tickets.suggest-replies');
 
             // Ticket Assignees (BE-11)
             Route::get('tickets/{ticket}/assignees', [TicketAssigneeController::class, 'index'])->name('tickets.assignees.index');
