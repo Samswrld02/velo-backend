@@ -67,6 +67,7 @@ class ClaudeCodeService
         try {
             $process->run();
         } catch (ProcessTimedOutException $e) {
+            $process->stop(0);
             Log::warning("Claude Code SSH-aanroep timeout na {$this->timeout}s.");
 
             throw new \RuntimeException('AI-suggesties konden niet worden opgehaald.');

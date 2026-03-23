@@ -27,7 +27,7 @@ class AiService
         $systemPrompt = $this->buildSystemPrompt($locale);
         $userPrompt = $this->buildUserPrompt($ticket);
 
-        $safeUserPrompt = str_replace('</system>', '', $userPrompt);
+        $safeUserPrompt = str_replace(['<system>', '</system>'], '', $userPrompt);
 
         $output = $this->claudeCode->ask("<system>\n{$systemPrompt}\n</system>\n\n{$safeUserPrompt}");
 

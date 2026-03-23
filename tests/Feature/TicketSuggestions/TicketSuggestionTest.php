@@ -173,7 +173,10 @@ test('returns empty suggestions on claude code timeout', function () {
     $this->mock(ClaudeCodeService::class, function ($mock) {
         $mock->shouldReceive('ask')
             ->once()
-            ->andThrow(new RuntimeException('AI-suggesties konden niet worden opgehaald.'));
+            ->andThrow(new \Symfony\Component\Process\Exception\ProcessTimedOutException(
+                new \Symfony\Component\Process\Process(['ssh']),
+                \Symfony\Component\Process\Exception\ProcessTimedOutException::TYPE_GENERAL,
+            ));
     });
 
     $response = $this->actingAs($this->user)
