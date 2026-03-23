@@ -9,6 +9,10 @@ beforeEach(function () {
     Queue::fake();
 });
 
+afterEach(function () {
+    app()->detectEnvironment(fn () => 'testing');
+});
+
 test('dispatches HandlePostmarkInboundJob and returns 200', function () {
     $this->postJson('/api/v1/webhooks/postmark/inbound', [
         'From' => 'customer@example.com',

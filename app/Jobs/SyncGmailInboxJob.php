@@ -34,6 +34,10 @@ class SyncGmailInboxJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable;
 
+    public string $connection = 'database-gmail';
+
+    public string $queue = 'gmail';
+
     public int $timeout = 3600;
 
     public int $tries = 1;
