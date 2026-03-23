@@ -63,6 +63,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         Route::middleware('admin')->prefix('admin')->name('admin.')->group(function () {
             // User & Org Management (BE-26)
             Route::apiResource('users', UserRoleController::class)->except(['show']);
+            Route::post('users/{id}/restore', [UserRoleController::class, 'restore'])->name('users.restore');
             Route::apiResource('organizations', AdminOrganizationController::class);
             Route::post('organizations/{organization}/users', [AdminOrganizationController::class, 'addUser'])
                 ->name('organizations.users.store');
@@ -89,6 +90,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
 
             // Tickets (BE-06, BE-07, BE-11)
             Route::apiResource('tickets', TicketController::class);
+            Route::post('tickets/{id}/restore', [TicketController::class, 'restore'])->name('tickets.restore');
             Route::get('tickets/{ticket}/messages', [TicketMessageController::class, 'index'])->name('tickets.messages.index');
             Route::post('tickets/{ticket}/messages', [TicketMessageController::class, 'store'])->name('tickets.messages.store');
             Route::post('tickets/{ticket}/reply', [TicketMessageController::class, 'reply'])->name('tickets.reply');
@@ -119,6 +121,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
 
             // Contacts (BE-08)
             Route::apiResource('contacts', ContactController::class);
+            Route::post('contacts/{id}/restore', [ContactController::class, 'restore'])->name('contacts.restore');
             // Inboxes (BE-09)
             Route::apiResource('inboxes', InboxController::class);
             Route::post('inboxes/{inbox}/sync-gmail', [InboxController::class, 'syncGmail'])->name('inboxes.sync-gmail');

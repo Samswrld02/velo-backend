@@ -14,10 +14,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Ticket extends Model
 {
-    use BelongsToOrganization, HasFactory, HasUuids;
+    use BelongsToOrganization, HasFactory, HasUuids, SoftDeletes;
 
     /**
      * @var list<string>
@@ -67,6 +68,7 @@ class Ticket extends Model
             'resolved_at' => 'datetime',
             'closed_at' => 'datetime',
             'sla_deadline' => 'datetime',
+            'deleted_at' => 'datetime',
         ];
     }
 

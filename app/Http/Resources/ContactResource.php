@@ -27,6 +27,7 @@ class ContactResource extends JsonResource
             'trello_board_name' => $this->trello_board_name,
             'trello_board_url' => $this->trello_board_url,
             'organization_id' => $this->organization_id,
+            'deleted_at' => $this->deleted_at?->toISOString(),
             'created_at' => $this->created_at->toISOString(),
             'updated_at' => $this->updated_at->toISOString(),
         ];

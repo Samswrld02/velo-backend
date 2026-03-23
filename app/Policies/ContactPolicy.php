@@ -31,4 +31,9 @@ class ContactPolicy
     {
         return true;
     }
+
+    public function restore(User $user, Contact $contact): bool
+    {
+        return true;
+    }
 }

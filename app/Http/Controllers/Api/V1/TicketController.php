@@ -211,6 +211,41 @@ class TicketController extends Controller
         return response()->noContent();
     }
 
+    public function restore(Request $request, string $id): TicketResource|JsonResponse
+    {
+        $ticket = Ticket::withTrashed()->findOrFail($id);
+        $this->ensureOrganizationScope($ticket);
+        $this->authorize('restore', $ticket);
+
+        if (! $ticket->trashed()) {
+            return response()->json([
+                'message' => 'Dit ticket is niet verwijderd.',
+            ], 422);
+        }
+
+        $ticket->restore();
+
+        $user = $request->user();
+        $organizationId = app('current_organization_id');
+
+        ActivityLog::create([
+            'organization_id' => $organizationId,
+            'inbox_id' => $ticket->inbox_id,
+            'ticket_id' => $ticket->id,
+            'ticket_number' => $ticket->ticket_number,
+            'ticket_subject' => $ticket->subject,
+            'event_type' => 'ticket_restored',
+            'actor_name' => $user->name,
+            'details' => [],
+        ]);
+
+        TicketUpdated::dispatch($ticket->id, $ticket->organization_id, 'restored');
+
+        $ticket->load(['requester', 'assignees', 'inbox'])->loadCount('messages');
+
+        return new TicketResource($ticket);
+    }
+
     /**
      * Ensure the ticket belongs to the current organization.
      * SubstituteBindings runs before the org middleware, so the BelongsToOrganization

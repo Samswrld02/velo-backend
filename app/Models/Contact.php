@@ -8,10 +8,11 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Contact extends Model
 {
-    use BelongsToOrganization, HasFactory, HasUuids;
+    use BelongsToOrganization, HasFactory, HasUuids, SoftDeletes;
 
     /**
      * @var list<string>
@@ -39,6 +40,7 @@ class Contact extends Model
     {
         return [
             'is_flagged' => 'boolean',
+            'deleted_at' => 'datetime',
         ];
     }
 
