@@ -12,7 +12,7 @@ use App\Models\Ticket;
 use App\Models\TicketMessage;
 use App\Models\User;
 use App\Models\UserRole;
-use Illuminate\Support\Facades\Http;
+use App\Services\ClaudeCodeService;
 
 beforeEach(function () {
     $this->user = User::factory()->create();
@@ -54,22 +54,17 @@ test('cross-org ticket access returns 404', function () {
         ->assertNotFound();
 });
 
-test('returns suggestions from anthropic api', function () {
-    Http::fake([
-        'api.anthropic.com/*' => Http::response([
-            'content' => [
-                [
-                    'type' => 'text',
-                    'text' => json_encode([
-                        ['label' => 'Bevestiging', 'body' => 'Bedankt voor uw bericht. We gaan hiermee aan de slag.'],
-                        ['label' => 'Meer info nodig', 'body' => 'Kunt u meer details geven over het probleem?'],
-                    ]),
-                ],
-            ],
-        ]),
-    ]);
+test('returns suggestions from claude code', function () {
+    $suggestions = [
+        ['label' => 'Bevestiging', 'body' => 'Bedankt voor uw bericht. We gaan hiermee aan de slag.'],
+        ['label' => 'Meer info nodig', 'body' => 'Kunt u meer details geven over het probleem?'],
+    ];
 
-    config(['services.anthropic.api_key' => 'test-key']);
+    $this->mock(ClaudeCodeService::class, function ($mock) use ($suggestions) {
+        $mock->shouldReceive('ask')
+            ->once()
+            ->andReturn(json_encode(['result' => json_encode($suggestions)]));
+    });
 
     $response = $this->actingAs($this->user)
         ->postJson("/api/v1/tickets/{$this->ticket->id}/suggest-replies", [], ['X-Organization-Id' => $this->org->id]);
@@ -78,11 +73,6 @@ test('returns suggestions from anthropic api', function () {
         ->assertJsonCount(2, 'suggestions')
         ->assertJsonPath('suggestions.0.label', 'Bevestiging')
         ->assertJsonPath('suggestions.1.label', 'Meer info nodig');
-
-    Http::assertSent(function ($request) {
-        return str_contains($request->url(), 'api.anthropic.com/v1/messages')
-            && $request->header('x-api-key')[0] === 'test-key';
-    });
 });
 
 test('includes ticket messages in prompt', function () {
@@ -94,29 +84,27 @@ test('includes ticket messages in prompt', function () {
         'body' => '<p>Mijn fiets is kapot</p>',
     ]);
 
-    Http::fake([
-        'api.anthropic.com/*' => Http::response([
-            'content' => [['type' => 'text', 'text' => '[]']],
-        ]),
-    ]);
-
-    config(['services.anthropic.api_key' => 'test-key']);
+    $this->mock(ClaudeCodeService::class, function ($mock) {
+        $mock->shouldReceive('ask')
+            ->once()
+            ->withArgs(function (string $prompt) {
+                return str_contains($prompt, 'Mijn fiets is kapot')
+                    && str_contains($prompt, 'Fiets reparatie nodig');
+            })
+            ->andReturn(json_encode(['result' => '[]']));
+    });
 
     $this->actingAs($this->user)
         ->postJson("/api/v1/tickets/{$this->ticket->id}/suggest-replies", [], ['X-Organization-Id' => $this->org->id])
         ->assertOk();
+});
 
-    Http::assertSent(function ($request) {
-        $body = $request->data();
-        $userContent = $body['messages'][0]['content'] ?? '';
-
-        return str_contains($userContent, 'Mijn fiets is kapot')
-            && str_contains($userContent, 'Fiets reparatie nodig');
+test('returns empty suggestions when ssh config is missing', function () {
+    $this->mock(ClaudeCodeService::class, function ($mock) {
+        $mock->shouldReceive('ask')
+            ->once()
+            ->andThrow(new RuntimeException('Claude Code SSH-configuratie is niet volledig.'));
     });
-});
-
-test('returns empty suggestions when api key is not configured', function () {
-    config(['services.anthropic.api_key' => '']);
 
     $response = $this->actingAs($this->user)
         ->postJson("/api/v1/tickets/{$this->ticket->id}/suggest-replies", [], ['X-Organization-Id' => $this->org->id]);
@@ -126,12 +114,12 @@ test('returns empty suggestions when api key is not configured', function () {
         ->assertJsonMissing(['error']);
 });
 
-test('returns empty suggestions on api failure', function () {
-    Http::fake([
-        'api.anthropic.com/*' => Http::response(['error' => 'rate_limit'], 429),
-    ]);
-
-    config(['services.anthropic.api_key' => 'test-key']);
+test('returns empty suggestions on claude code failure', function () {
+    $this->mock(ClaudeCodeService::class, function ($mock) {
+        $mock->shouldReceive('ask')
+            ->once()
+            ->andThrow(new RuntimeException('AI-suggesties konden niet worden opgehaald.'));
+    });
 
     $response = $this->actingAs($this->user)
         ->postJson("/api/v1/tickets/{$this->ticket->id}/suggest-replies", [], ['X-Organization-Id' => $this->org->id]);
@@ -141,14 +129,12 @@ test('returns empty suggestions on api failure', function () {
         ->assertJsonMissing(['error']);
 });
 
-test('handles malformed api response gracefully', function () {
-    Http::fake([
-        'api.anthropic.com/*' => Http::response([
-            'content' => [['type' => 'text', 'text' => 'not valid json']],
-        ]),
-    ]);
-
-    config(['services.anthropic.api_key' => 'test-key']);
+test('handles malformed response gracefully', function () {
+    $this->mock(ClaudeCodeService::class, function ($mock) {
+        $mock->shouldReceive('ask')
+            ->once()
+            ->andReturn('not valid json');
+    });
 
     $response = $this->actingAs($this->user)
         ->postJson("/api/v1/tickets/{$this->ticket->id}/suggest-replies", [], ['X-Organization-Id' => $this->org->id]);
@@ -172,17 +158,32 @@ test('admin can access suggestions without inbox membership', function () {
     UserRole::create(['user_id' => $admin->id, 'role' => AppRole::Admin]);
     OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $admin->id]);
 
-    Http::fake([
-        'api.anthropic.com/*' => Http::response([
-            'content' => [['type' => 'text', 'text' => '[]']],
-        ]),
-    ]);
-
-    config(['services.anthropic.api_key' => 'test-key']);
+    $this->mock(ClaudeCodeService::class, function ($mock) {
+        $mock->shouldReceive('ask')
+            ->once()
+            ->andReturn(json_encode(['result' => '[]']));
+    });
 
     $this->actingAs($admin)
         ->postJson("/api/v1/tickets/{$this->ticket->id}/suggest-replies", [], ['X-Organization-Id' => $this->org->id])
         ->assertOk();
+});
+
+test('returns empty suggestions on claude code timeout', function () {
+    $this->mock(ClaudeCodeService::class, function ($mock) {
+        $mock->shouldReceive('ask')
+            ->once()
+            ->andThrow(new \Symfony\Component\Process\Exception\ProcessTimedOutException(
+                new \Symfony\Component\Process\Process(['ssh']),
+                \Symfony\Component\Process\Exception\ProcessTimedOutException::TYPE_GENERAL,
+            ));
+    });
+
+    $response = $this->actingAs($this->user)
+        ->postJson("/api/v1/tickets/{$this->ticket->id}/suggest-replies", [], ['X-Organization-Id' => $this->org->id]);
+
+    $response->assertOk()
+        ->assertJsonPath('suggestions', []);
 });
 
 test('internal notes are excluded from prompt sent to ai', function () {
@@ -196,29 +197,23 @@ test('internal notes are excluded from prompt sent to ai', function () {
 
     TicketMessage::factory()->create([
         'ticket_id' => $this->ticket->id,
-        'author_type' => MessageAuthorType::User,
+        'author_type' => MessageAuthorType::Agent,
         'author_id' => $this->user->id,
         'visibility' => MessageVisibility::Internal,
         'body' => '<p>Interne notitie: klant is VIP</p>',
     ]);
 
-    Http::fake([
-        'api.anthropic.com/*' => Http::response([
-            'content' => [['type' => 'text', 'text' => '[]']],
-        ]),
-    ]);
-
-    config(['services.anthropic.api_key' => 'test-key']);
+    $this->mock(ClaudeCodeService::class, function ($mock) {
+        $mock->shouldReceive('ask')
+            ->once()
+            ->withArgs(function (string $prompt) {
+                return str_contains($prompt, 'Mijn fiets is kapot')
+                    && ! str_contains($prompt, 'Interne notitie: klant is VIP');
+            })
+            ->andReturn(json_encode(['result' => '[]']));
+    });
 
     $this->actingAs($this->user)
         ->postJson("/api/v1/tickets/{$this->ticket->id}/suggest-replies", [], ['X-Organization-Id' => $this->org->id])
         ->assertOk();
-
-    Http::assertSent(function ($request) {
-        $body = $request->data();
-        $userContent = $body['messages'][0]['content'] ?? '';
-
-        return str_contains($userContent, 'Mijn fiets is kapot')
-            && ! str_contains($userContent, 'Interne notitie: klant is VIP');
-    });
 });
