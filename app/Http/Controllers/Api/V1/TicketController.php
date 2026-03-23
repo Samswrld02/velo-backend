@@ -125,6 +125,7 @@ class TicketController extends Controller
             'ticket_subject' => $ticket->subject,
             'event_type' => 'ticket_created',
             'actor_name' => $user->name,
+            'actor_id' => $user->id,
             'details' => [],
         ]);
 
@@ -171,6 +172,7 @@ class TicketController extends Controller
                 'ticket_number' => $ticket->ticket_number,
                 'ticket_subject' => $ticket->subject,
                 'actor_name' => $user->name,
+                'actor_id' => $user->id,
             ]));
         }
 

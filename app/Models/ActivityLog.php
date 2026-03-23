@@ -25,6 +25,7 @@ class ActivityLog extends Model
         'ticket_subject',
         'event_type',
         'actor_name',
+        'actor_id',
         'details',
     ];
 
@@ -61,5 +62,10 @@ class ActivityLog extends Model
     public function ticket(): BelongsTo
     {
         return $this->belongsTo(Ticket::class);
+    }
+
+    public function actor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'actor_id');
     }
 }

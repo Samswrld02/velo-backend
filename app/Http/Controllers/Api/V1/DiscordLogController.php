@@ -24,6 +24,7 @@ class DiscordLogController extends Controller
                 'ticket_subject' => $validated['ticket_subject'],
                 'event_type' => $validated['event_type'],
                 'actor_name' => $validated['actor_name'],
+                'actor_id' => $validated['actor_id'] ?? $request->user()?->id,
                 'details' => $validated['details'] ?? [],
             ]);
         } catch (\Throwable $e) {

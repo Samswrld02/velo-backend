@@ -89,6 +89,7 @@ class TicketMessageController extends Controller
             'ticket_subject' => $ticket->subject,
             'event_type' => 'reply_sent',
             'actor_name' => $user->name,
+            'actor_id' => $user->id,
             'details' => [],
         ]);
 

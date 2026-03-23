@@ -89,6 +89,7 @@ class BulkOperationController extends Controller
                     'ticket_subject' => $ticket->subject,
                     'event_type' => 'bulk_operation_reverted',
                     'actor_name' => $user->name,
+                    'actor_id' => $user->id,
                     'details' => [
                         'bulk_operation_id' => $bulkOperation->id,
                         'action' => self::ACTION_LABELS[$bulkOperation->action] ?? $bulkOperation->action,
