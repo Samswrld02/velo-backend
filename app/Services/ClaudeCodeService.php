@@ -15,6 +15,8 @@ class ClaudeCodeService
 
     private string $sshKeyPath;
 
+    private string $sshKnownHostsPath;
+
     private int $timeout;
 
     public function __construct()
@@ -24,12 +26,13 @@ class ClaudeCodeService
         $this->sshPort = $config['ssh_port'] ?? '22';
         $this->sshUser = $config['ssh_user'] ?? '';
         $this->sshKeyPath = $config['ssh_key_path'] ?? '';
+        $this->sshKnownHostsPath = $config['ssh_known_hosts_path'] ?? '';
         $this->timeout = (int) ($config['timeout'] ?? 60);
     }
 
     private function ensureConfig(): void
     {
-        if ($this->sshHost === '' || $this->sshUser === '' || $this->sshKeyPath === '') {
+        if ($this->sshHost === '' || $this->sshUser === '' || $this->sshKeyPath === '' || $this->sshKnownHostsPath === '') {
             throw new \RuntimeException('Claude Code SSH-configuratie is niet volledig.');
         }
     }
@@ -42,7 +45,9 @@ class ClaudeCodeService
             'ssh',
             '-i', $this->sshKeyPath,
             '-p', $this->sshPort,
-            '-o', 'StrictHostKeyChecking=no',
+            '-o', 'BatchMode=yes',
+            '-o', 'StrictHostKeyChecking=yes',
+            '-o', "UserKnownHostsFile={$this->sshKnownHostsPath}",
             "{$this->sshUser}@{$this->sshHost}",
             'claude', '--print', '--output-format', 'json',
         ]);

@@ -33,6 +33,7 @@ return [
         'ssh_port' => env('CLAUDE_SSH_PORT', '22'),
         'ssh_user' => env('CLAUDE_SSH_USER'),
         'ssh_key_path' => env('CLAUDE_SSH_KEY_PATH'),
+        'ssh_known_hosts_path' => env('CLAUDE_SSH_KNOWN_HOSTS_PATH'),
         'timeout' => env('CLAUDE_SSH_TIMEOUT', 60),
     ],
 

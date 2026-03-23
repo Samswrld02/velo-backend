@@ -27,7 +27,7 @@ class AiService
         $systemPrompt = $this->buildSystemPrompt($locale);
         $userPrompt = $this->buildUserPrompt($ticket);
 
-        $output = $this->claudeCode->ask($systemPrompt."\n\n".$userPrompt);
+        $output = $this->claudeCode->ask("<system>\n{$systemPrompt}\n</system>\n\n{$userPrompt}");
 
         return $this->parseResponse($output);
     }
@@ -96,7 +96,7 @@ class AiService
     private function parseResponse(string $output): array
     {
         $data = json_decode($output, true);
-        $text = $data['result'] ?? '';
+        $text = is_array($data) ? ($data['result'] ?? '') : '';
 
         // Extract JSON from the response (may be wrapped in markdown code block)
         if (preg_match('/\[.*\]/s', $text, $matches)) {
