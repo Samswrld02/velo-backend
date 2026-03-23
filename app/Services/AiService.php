@@ -27,7 +27,9 @@ class AiService
         $systemPrompt = $this->buildSystemPrompt($locale);
         $userPrompt = $this->buildUserPrompt($ticket);
 
-        $output = $this->claudeCode->ask("<system>\n{$systemPrompt}\n</system>\n\n{$userPrompt}");
+        $safeUserPrompt = str_replace('</system>', '', $userPrompt);
+
+        $output = $this->claudeCode->ask("<system>\n{$systemPrompt}\n</system>\n\n{$safeUserPrompt}");
 
         return $this->parseResponse($output);
     }
@@ -96,7 +98,14 @@ class AiService
     private function parseResponse(string $output): array
     {
         $data = json_decode($output, true);
-        $text = is_array($data) ? ($data['result'] ?? '') : '';
+
+        if (! is_array($data)) {
+            Log::warning('Claude Code gaf onverwacht antwoord (geen JSON-envelope): '.mb_substr($output, 0, 500));
+
+            return [];
+        }
+
+        $text = $data['result'] ?? '';
 
         // Extract JSON from the response (may be wrapped in markdown code block)
         if (preg_match('/\[.*\]/s', $text, $matches)) {

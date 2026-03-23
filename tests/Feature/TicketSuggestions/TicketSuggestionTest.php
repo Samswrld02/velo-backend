@@ -169,6 +169,20 @@ test('admin can access suggestions without inbox membership', function () {
         ->assertOk();
 });
 
+test('returns empty suggestions on claude code timeout', function () {
+    $this->mock(ClaudeCodeService::class, function ($mock) {
+        $mock->shouldReceive('ask')
+            ->once()
+            ->andThrow(new RuntimeException('AI-suggesties konden niet worden opgehaald.'));
+    });
+
+    $response = $this->actingAs($this->user)
+        ->postJson("/api/v1/tickets/{$this->ticket->id}/suggest-replies", [], ['X-Organization-Id' => $this->org->id]);
+
+    $response->assertOk()
+        ->assertJsonPath('suggestions', []);
+});
+
 test('internal notes are excluded from prompt sent to ai', function () {
     TicketMessage::factory()->create([
         'ticket_id' => $this->ticket->id,

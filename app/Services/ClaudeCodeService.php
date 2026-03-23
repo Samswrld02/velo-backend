@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\Log;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 
 class ClaudeCodeService
@@ -35,6 +36,14 @@ class ClaudeCodeService
         if ($this->sshHost === '' || $this->sshUser === '' || $this->sshKeyPath === '' || $this->sshKnownHostsPath === '') {
             throw new \RuntimeException('Claude Code SSH-configuratie is niet volledig.');
         }
+
+        if (! file_exists($this->sshKeyPath)) {
+            throw new \RuntimeException("SSH-sleutelbestand niet gevonden: {$this->sshKeyPath}");
+        }
+
+        if (! file_exists($this->sshKnownHostsPath)) {
+            throw new \RuntimeException("SSH known_hosts-bestand niet gevonden: {$this->sshKnownHostsPath}");
+        }
     }
 
     public function ask(string $prompt): string
@@ -54,7 +63,14 @@ class ClaudeCodeService
 
         $process->setInput($prompt);
         $process->setTimeout($this->timeout);
-        $process->run();
+
+        try {
+            $process->run();
+        } catch (ProcessTimedOutException $e) {
+            Log::warning("Claude Code SSH-aanroep timeout na {$this->timeout}s.");
+
+            throw new \RuntimeException('AI-suggesties konden niet worden opgehaald.');
+        }
 
         if (! $process->isSuccessful()) {
             Log::warning('Claude Code SSH-aanroep mislukt: '.$process->getErrorOutput());
