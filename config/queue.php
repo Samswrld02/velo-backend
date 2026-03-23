@@ -40,7 +40,19 @@ return [
             'connection' => env('DB_QUEUE_CONNECTION'),
             'table' => env('DB_QUEUE_TABLE', 'jobs'),
             'queue' => env('DB_QUEUE', 'default'),
-            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 90),
+            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 150),
+            'after_commit' => false,
+        ],
+
+        // Dedicated connection for long-running Gmail sync jobs.
+        // retry_after must exceed SyncGmailInboxJob::$timeout (3600s)
+        // to prevent the queue daemon from re-dispatching still-running jobs.
+        'database-gmail' => [
+            'driver' => 'database',
+            'connection' => env('DB_QUEUE_CONNECTION'),
+            'table' => env('DB_QUEUE_TABLE', 'jobs'),
+            'queue' => 'gmail',
+            'retry_after' => (int) env('GMAIL_QUEUE_RETRY_AFTER', 3700),
             'after_commit' => false,
         ],
 

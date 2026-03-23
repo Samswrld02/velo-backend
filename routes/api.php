@@ -49,7 +49,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
 
     // Public webhook — no Sanctum auth, verified by Postmark webhook token (BE-17)
     Route::post('/webhooks/postmark/inbound', [PostmarkInboundController::class, 'handle'])
-        ->middleware(VerifyPostmarkWebhookSignature::class)
+        ->middleware([VerifyPostmarkWebhookSignature::class, 'throttle:60,1'])
         ->name('webhooks.postmark.inbound');
 
     // Authenticated routes

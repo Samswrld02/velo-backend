@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
 
 class VerifyPostmarkWebhookSignature
@@ -14,6 +15,10 @@ class VerifyPostmarkWebhookSignature
 
         // Skip verification when no token is configured (local dev)
         if (empty($token)) {
+            if (! app()->environment('local', 'testing')) {
+                Log::warning('VerifyPostmarkWebhookSignature: POSTMARK_WEBHOOK_TOKEN is empty in non-local environment. Webhook signature verification is disabled.');
+            }
+
             return $next($request);
         }
 

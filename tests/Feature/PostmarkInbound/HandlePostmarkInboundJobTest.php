@@ -20,6 +20,7 @@ use App\Models\TicketMessage;
 use App\Services\EmailBlockPatternService;
 use App\Services\SlaService;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 
 /**
@@ -807,6 +808,52 @@ test('SLA service error propagates but ticket is already persisted', function ()
 
     // Ticket was created before SLA call, so it persists
     expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+});
+
+// --- failed() Safety Net ---
+
+test('failed() method emits Log::critical with structured context', function () {
+    Log::spy();
+
+    $payload = fakePostmarkPayload([
+        'From' => 'sender@example.com',
+        'OriginalRecipient' => 'support@inbox.example.com',
+        'Subject' => 'Important message',
+        'MessageID' => 'test-msg-id@mail.example.com',
+    ]);
+
+    $job = new HandlePostmarkInboundJob($payload);
+    $job->failed(new RuntimeException('Connection timed out'));
+
+    Log::shouldHaveReceived('critical')
+        ->once()
+        ->withArgs(function (string $message, array $context) {
+            return $message === 'HandlePostmarkInboundJob permanently failed'
+                && $context['from'] === 'sender@example.com'
+                && $context['to'] === 'support@inbox.example.com'
+                && $context['subject'] === 'Important message'
+                && $context['message_id'] === 'test-msg-id@mail.example.com'
+                && $context['error'] === 'Connection timed out';
+        });
+});
+
+// --- Body Size Guard ---
+
+test('truncates oversized body instead of rejecting', function () {
+    createPostmarkInbox();
+
+    $oversizedBody = str_repeat('A', 6 * 1024 * 1024); // 6 MB
+    $payload = fakePostmarkPayload([
+        'HtmlBody' => $oversizedBody,
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $ticket = Ticket::withoutGlobalScopes()->first();
+    expect($ticket)->not->toBeNull();
+
+    $message = TicketMessage::first();
+    expect(strlen($message->body))->toBeLessThanOrEqual(5 * 1024 * 1024);
 });
 
 // --- To Header Fallback ---

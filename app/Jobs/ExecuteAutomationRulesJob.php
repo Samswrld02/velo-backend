@@ -19,6 +19,8 @@ class ExecuteAutomationRulesJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable;
 
+    public int $timeout = 60;
+
     public function __construct(
         public readonly string $inboxId,
         public readonly string $eventType,

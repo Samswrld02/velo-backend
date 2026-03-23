@@ -2,10 +2,15 @@
 
 use App\Jobs\HandlePostmarkInboundJob;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 
 beforeEach(function () {
     Queue::fake();
+});
+
+afterEach(function () {
+    app()->detectEnvironment(fn () => 'testing');
 });
 
 test('dispatches HandlePostmarkInboundJob and returns 200', function () {
@@ -107,4 +112,34 @@ test('accepts request without signature when no webhook token is configured', fu
     ])->assertOk();
 
     Queue::assertPushed(HandlePostmarkInboundJob::class);
+});
+
+test('logs warning when webhook token is empty in non-local environment', function () {
+    Log::spy();
+
+    Config::set('services.postmark.webhook_token', null);
+    app()->detectEnvironment(fn () => 'production');
+
+    $this->postJson('/api/v1/webhooks/postmark/inbound', [
+        'From' => 'customer@example.com',
+    ])->assertOk();
+
+    Log::shouldHaveReceived('warning')
+        ->once()
+        ->withArgs(function (string $message) {
+            return str_contains($message, 'POSTMARK_WEBHOOK_TOKEN is empty');
+        });
+});
+
+test('does not log warning when webhook token is empty in local environment', function () {
+    Log::spy();
+
+    Config::set('services.postmark.webhook_token', null);
+    app()->detectEnvironment(fn () => 'local');
+
+    $this->postJson('/api/v1/webhooks/postmark/inbound', [
+        'From' => 'customer@example.com',
+    ])->assertOk();
+
+    Log::shouldNotHaveReceived('warning');
 });
