@@ -31,9 +31,10 @@ class UserRoleController extends Controller
         $users = QueryBuilder::for(User::class)
             ->allowedFilters([
                 AllowedFilter::callback('search', function ($query, $value): void {
-                    $query->where(function ($q) use ($value): void {
-                        $q->where('name', 'like', "%{$value}%")
-                            ->orWhere('email', 'like', "%{$value}%");
+                    $safe = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
+                    $query->where(function ($q) use ($safe): void {
+                        $q->where('name', 'like', "%{$safe}%")
+                            ->orWhere('email', 'like', "%{$safe}%");
                     });
                 }),
             ])
