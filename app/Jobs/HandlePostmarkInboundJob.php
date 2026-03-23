@@ -39,6 +39,17 @@ class HandlePostmarkInboundJob implements ShouldQueue
         public readonly array $payload,
     ) {}
 
+    public function failed(\Throwable $exception): void
+    {
+        Log::critical('HandlePostmarkInboundJob permanently failed', [
+            'from' => $this->payload['From'] ?? 'unknown',
+            'to' => $this->payload['OriginalRecipient'] ?? $this->payload['To'] ?? 'unknown',
+            'subject' => $this->payload['Subject'] ?? 'unknown',
+            'message_id' => $this->payload['MessageID'] ?? null,
+            'error' => $exception->getMessage(),
+        ]);
+    }
+
     public function handle(EmailBlockPatternService $blockPatternService, SlaService $slaService): void
     {
         $fromEmail = $this->extractEmail($this->payload['From'] ?? '');
@@ -78,6 +89,17 @@ class HandlePostmarkInboundJob implements ShouldQueue
         $htmlBody = $this->payload['HtmlBody'] ?? null;
         $textBody = $this->payload['TextBody'] ?? null;
         $body = $htmlBody ?: ($textBody ? nl2br(e($textBody)) : '');
+
+        // Guard: truncate oversized bodies to 5 MB to prevent DB/memory issues
+        $maxBodyBytes = 5 * 1024 * 1024;
+        if (strlen($body) > $maxBodyBytes) {
+            Log::warning('HandlePostmarkInboundJob: truncating oversized body', [
+                'original_size' => strlen($body),
+                'from' => $fromEmail,
+                'message_id' => $postmarkMessageId,
+            ]);
+            $body = mb_strcut($body, 0, $maxBodyBytes);
+        }
 
         // Dedup by Postmark MessageID
         if ($postmarkMessageId

@@ -42,6 +42,14 @@ class SyncGmailInboxJob implements ShouldQueue
         public readonly ?string $inboxId = null,
     ) {}
 
+    public function failed(\Throwable $exception): void
+    {
+        Log::critical('SyncGmailInboxJob permanently failed', [
+            'inbox_id' => $this->inboxId,
+            'error' => $exception->getMessage(),
+        ]);
+    }
+
     public function handle(GmailService $gmailService, EmailBlockPatternService $blockPatternService, SlaService $slaService): void
     {
         $cronJob = CronJob::where('function_name', 'gmail_sync')->first();
@@ -115,6 +123,7 @@ class SyncGmailInboxJob implements ShouldQueue
         $afterMs = now()->subDays(7)->getTimestampMs();
         $messages = $gmailService->fetchMessages($accessToken, $afterMs);
         $processedCount = 0;
+        $failedTimestamps = [];
 
         foreach ($messages as $message) {
             try {
@@ -126,11 +135,35 @@ class SyncGmailInboxJob implements ShouldQueue
                     'inbox_id' => $inbox->id,
                     'error' => $e->getMessage(),
                 ]);
+
+                // Track the internalDate of failed messages so we can regress last_synced_at
+                $internalDateMs = (int) ($message['internalDate'] ?? 0);
+                if ($internalDateMs > 0) {
+                    $failedTimestamps[] = Carbon::createFromTimestampMs($internalDateMs);
+                }
             }
         }
 
-        Inbox::withoutGlobalScopes()->where('id', $inbox->id)->update(['last_synced_at' => now()]);
-        $inbox->last_synced_at = now();
+        // Determine new last_synced_at: if any messages failed, regress to
+        // min(failed internalDate) - 1 second so we retry them next run.
+        // Floor at 24 hours ago to prevent unbounded regression.
+        if (! empty($failedTimestamps)) {
+            $minFailed = collect($failedTimestamps)->min();
+            $regressTo = $minFailed->subSecond();
+            $floor = now()->subHours(24);
+            $newSyncedAt = $regressTo->greaterThan($floor) ? $regressTo : $floor;
+
+            Log::warning('SyncGmailInboxJob: regressing last_synced_at due to failed messages', [
+                'inbox_id' => $inbox->id,
+                'failed_count' => count($failedTimestamps),
+                'regressed_to' => $newSyncedAt->toIso8601String(),
+            ]);
+        } else {
+            $newSyncedAt = now();
+        }
+
+        Inbox::withoutGlobalScopes()->where('id', $inbox->id)->update(['last_synced_at' => $newSyncedAt]);
+        $inbox->last_synced_at = $newSyncedAt;
 
         return $processedCount;
     }

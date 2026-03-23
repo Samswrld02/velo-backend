@@ -24,6 +24,7 @@ use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 
 /**
@@ -773,4 +774,91 @@ test('inherits contact priority for new tickets', function () {
 
     $ticket = Ticket::withoutGlobalScopes()->first();
     expect($ticket->priority->value)->toBe('high');
+});
+
+// --- last_synced_at Regression ---
+
+test('regresses last_synced_at to failed message timestamp minus one second on failure', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+
+    $failedMessageTime = now()->subHours(2)->startOfSecond();
+
+    // Message with valid From header — will fail on extractMessageBody
+    $failingMsg = fakeGmailMessage([
+        'id' => 'failing-msg',
+        'threadId' => 'failing-thread',
+        'internalDate' => (string) $failedMessageTime->getTimestampMs(),
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'sender@example.com'],
+                ['name' => 'Subject', 'value' => 'Bad message'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Content</p>')],
+        ],
+    ]);
+
+    $gmailService = Mockery::mock(GmailService::class);
+    $gmailService->shouldReceive('refreshTokenIfNeeded')->andReturn('test-token');
+    $gmailService->shouldReceive('fetchMessages')->andReturn([$failingMsg]);
+    $gmailService->shouldReceive('extractMessageBody')->andThrow(new RuntimeException('API error'));
+
+    (new SyncGmailInboxJob($inbox->id))->handle($gmailService, app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $inbox->refresh();
+    // last_synced_at should be regressed to failedMessageTime - 1 second
+    expect($inbox->last_synced_at->getTimestamp())->toBe($failedMessageTime->copy()->subSecond()->getTimestamp());
+});
+
+test('floors last_synced_at regression at 24 hours ago', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+
+    // Message from 3 days ago — regression should be floored at 24h
+    $oldMessageTime = now()->subDays(3)->startOfSecond();
+
+    $failingMsg = fakeGmailMessage([
+        'id' => 'old-failing-msg',
+        'threadId' => 'old-failing-thread',
+        'internalDate' => (string) $oldMessageTime->getTimestampMs(),
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'sender@example.com'],
+                ['name' => 'Subject', 'value' => 'Old message'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Content</p>')],
+        ],
+    ]);
+
+    $gmailService = Mockery::mock(GmailService::class);
+    $gmailService->shouldReceive('refreshTokenIfNeeded')->andReturn('test-token');
+    $gmailService->shouldReceive('fetchMessages')->andReturn([$failingMsg]);
+    $gmailService->shouldReceive('extractMessageBody')->andThrow(new RuntimeException('API error'));
+
+    (new SyncGmailInboxJob($inbox->id))->handle($gmailService, app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $inbox->refresh();
+    // Should be floored at ~24h ago, not 3 days ago
+    $floor = now()->subHours(24);
+    expect($inbox->last_synced_at->getTimestamp())->toBeGreaterThanOrEqual($floor->getTimestamp() - 2);
+    expect($inbox->last_synced_at->getTimestamp())->toBeLessThanOrEqual(now()->getTimestamp());
+});
+
+// --- failed() Safety Net ---
+
+test('failed() method emits Log::critical with inbox context', function () {
+    Log::spy();
+
+    $job = new SyncGmailInboxJob('test-inbox-id');
+    $job->failed(new RuntimeException('Queue timeout'));
+
+    Log::shouldHaveReceived('critical')
+        ->once()
+        ->withArgs(function (string $message, array $context) {
+            return $message === 'SyncGmailInboxJob permanently failed'
+                && $context['inbox_id'] === 'test-inbox-id'
+                && $context['error'] === 'Queue timeout';
+        });
 });
