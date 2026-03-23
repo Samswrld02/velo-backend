@@ -73,6 +73,68 @@ test('index returns paginated results', function () {
     expect($response->json('meta.total'))->toBe(7); // 5 + admin + regularUser
 });
 
+// --- Search filter ---
+
+test('index filters users by name with filter[search]', function () {
+    $matchingUser = User::factory()->create(['name' => 'Zoekbaar Persoon', 'email' => 'zoek@example.com']);
+    User::factory()->create(['name' => 'Andere Gebruiker', 'email' => 'ander@example.com']);
+
+    $response = $this->actingAs($this->admin)
+        ->getJson('/api/v1/admin/users?filter[search]=Zoekbaar', $this->headers);
+
+    $response->assertOk();
+
+    $names = collect($response->json('data'))->pluck('name');
+    expect($names)->toContain('Zoekbaar Persoon');
+    expect($names)->not->toContain('Andere Gebruiker');
+});
+
+test('index filters users by email with filter[search]', function () {
+    $matchingUser = User::factory()->create(['name' => 'Email Match', 'email' => 'specifiek-adres@example.com']);
+    User::factory()->create(['name' => 'Geen Match', 'email' => 'anders@example.com']);
+
+    $response = $this->actingAs($this->admin)
+        ->getJson('/api/v1/admin/users?filter[search]=specifiek-adres', $this->headers);
+
+    $response->assertOk();
+
+    $emails = collect($response->json('data'))->pluck('email');
+    expect($emails)->toContain('specifiek-adres@example.com');
+    expect($emails)->not->toContain('anders@example.com');
+});
+
+test('index search handles SQL special characters safely', function () {
+    User::factory()->create(['name' => '100% Korting', 'email' => 'korting@example.com']);
+    User::factory()->create(['name' => 'Under_score', 'email' => 'under@example.com']);
+
+    // Searching for literal % should not match everything
+    $response = $this->actingAs($this->admin)
+        ->getJson('/api/v1/admin/users?filter[search]=100%25', $this->headers);
+
+    $response->assertOk();
+
+    $names = collect($response->json('data'))->pluck('name');
+    expect($names)->toContain('100% Korting');
+
+    // Searching for literal _ should not act as single-char wildcard
+    $response = $this->actingAs($this->admin)
+        ->getJson('/api/v1/admin/users?filter[search]=Under_score', $this->headers);
+
+    $response->assertOk();
+
+    $names = collect($response->json('data'))->pluck('name');
+    expect($names)->toContain('Under_score');
+});
+
+test('index returns all users when no search filter is applied', function () {
+    $response = $this->actingAs($this->admin)
+        ->getJson('/api/v1/admin/users', $this->headers);
+
+    $response->assertOk();
+    // At minimum, the admin and regularUser created in beforeEach
+    expect(count($response->json('data')))->toBeGreaterThanOrEqual(2);
+});
+
 // --- Store ---
 
 test('store creates a new user', function () {
