@@ -61,6 +61,7 @@ class UserRoleController extends Controller
             'email' => $validated['email'],
             'password' => Hash::make($validated['password']),
             'active' => true,
+            'preferences' => User::defaultPreferences(),
         ]);
 
         if (! empty($validated['role'])) {

@@ -56,6 +56,19 @@ class User extends Authenticatable
         ];
     }
 
+    /**
+     * Default notification preferences for new accounts.
+     *
+     * @return array<string, bool>
+     */
+    public static function defaultPreferences(): array
+    {
+        return [
+            'ticket_assigned' => true,
+            'sla_warning' => true,
+        ];
+    }
+
     public function organizations(): BelongsToMany
     {
         return $this->belongsToMany(Organization::class, 'organization_users');

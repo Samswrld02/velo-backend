@@ -18,6 +18,13 @@ class UpdateProfileRequest extends FormRequest
             'name' => ['sometimes', 'required', 'string', 'max:255'],
             'email_signature' => ['sometimes', 'nullable', 'string', 'max:5000'],
             'preferences' => ['sometimes', 'nullable', 'array'],
+            'preferences.notifications' => ['sometimes', 'array'],
+            'preferences.notifications.ticket_assigned' => ['sometimes', 'boolean'],
+            'preferences.notifications.sla_warning' => ['sometimes', 'boolean'],
+            'preferences.notifications.new_ticket' => ['sometimes', 'boolean'],
+            'preferences.notifications.ticket_reply' => ['sometimes', 'boolean'],
+            'preferences.notifications.ticket_closed' => ['sometimes', 'boolean'],
+            'preferences.nudge_v1_dismissed' => ['sometimes', 'boolean'],
         ];
     }
 }
