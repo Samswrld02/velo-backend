@@ -28,6 +28,7 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class SyncGmailInboxJob implements ShouldQueue
@@ -124,8 +125,43 @@ class SyncGmailInboxJob implements ShouldQueue
         }
 
         $accessToken = $gmailService->refreshTokenIfNeeded($inbox);
-        $afterMs = now()->subDays(7)->getTimestampMs();
-        $messages = $gmailService->fetchMessages($accessToken, $afterMs);
+
+        // Re-read credentials after token refresh (refresh may have updated them)
+        $credentials = $inbox->gmail_credentials;
+        $storedHistoryId = $credentials['history_id'] ?? null;
+
+        $messages = [];
+        $newHistoryId = null;
+        $usedIncremental = false;
+
+        if ($storedHistoryId) {
+            // Attempt incremental sync via History API
+            $historyResult = $gmailService->fetchHistory($accessToken, $storedHistoryId);
+
+            if ($historyResult !== null) {
+                $usedIncremental = true;
+                $newHistoryId = $historyResult['historyId'];
+
+                // Fetch full message details for each changed message
+                foreach ($historyResult['messageIds'] as $messageId) {
+                    $fullMessage = $this->fetchFullMessage($accessToken, $gmailService, $messageId);
+                    if ($fullMessage) {
+                        $messages[] = $fullMessage;
+                    }
+                }
+            } else {
+                Log::info("Gmail history expired for inbox {$inbox->id}, falling back to full backfill.");
+            }
+        }
+
+        if (! $usedIncremental) {
+            // Full 7-day backfill (initial sync or expired historyId)
+            $afterMs = now()->subDays(7)->getTimestampMs();
+            $result = $gmailService->fetchMessages($accessToken, $afterMs);
+            $messages = $result['messages'];
+            $newHistoryId = $result['historyId'];
+        }
+
         $processedCount = 0;
         $failedTimestamps = [];
 
@@ -166,10 +202,42 @@ class SyncGmailInboxJob implements ShouldQueue
             $newSyncedAt = now();
         }
 
-        Inbox::withoutGlobalScopes()->where('id', $inbox->id)->update(['last_synced_at' => $newSyncedAt]);
+        // Persist history_id only when zero message failures occurred
+        $updateData = ['last_synced_at' => $newSyncedAt];
+        if (empty($failedTimestamps) && $newHistoryId) {
+            $freshCredentials = $inbox->gmail_credentials;
+            $freshCredentials['history_id'] = $newHistoryId;
+            $updateData['gmail_credentials'] = $freshCredentials;
+            $inbox->gmail_credentials = $freshCredentials;
+        }
+
+        Inbox::withoutGlobalScopes()->where('id', $inbox->id)->update($updateData);
         $inbox->last_synced_at = $newSyncedAt;
 
         return $processedCount;
+    }
+
+    /**
+     * Fetch a single full message via GmailService for incremental sync.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function fetchFullMessage(string $accessToken, GmailService $gmailService, string $messageId): ?array
+    {
+        $response = Http::withToken($accessToken)
+            ->get('https://gmail.googleapis.com/gmail/v1/users/me/messages/'.$messageId, [
+                'format' => 'full',
+            ]);
+
+        if (! $response->successful()) {
+            Log::warning("Gmail bericht ophalen mislukt: {$messageId}", [
+                'status' => $response->status(),
+            ]);
+
+            return null;
+        }
+
+        return $response->json();
     }
 
     /**
