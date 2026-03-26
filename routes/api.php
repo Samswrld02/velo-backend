@@ -64,6 +64,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         Route::middleware('admin')->prefix('admin')->name('admin.')->group(function () {
             // User & Org Management (BE-26)
             Route::apiResource('users', UserRoleController::class)->except(['show']);
+            // POST is correct per RFC 9110 §9.3.3: restore is a non-idempotent action on a
+            // soft-deleted resource (uses {id} string, not route-model-binding with withTrashed).
             Route::post('users/{id}/restore', [UserRoleController::class, 'restore'])->name('users.restore');
             Route::apiResource('organizations', AdminOrganizationController::class);
             Route::post('organizations/{organization}/users', [AdminOrganizationController::class, 'addUser'])
@@ -84,6 +86,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         // Org-scoped routes (BE-05: SetCurrentOrganization middleware)
         Route::middleware('org')->group(function () {
             // Ticket Bulk Operations — registered before apiResource to prevent wildcard matching
+            // POST is correct per RFC 9110 §9.3.3: these are non-idempotent actions that create
+            // side-effect BulkOperation records for tracking, not simple state updates.
             Route::post('tickets/bulk', [TicketBulkController::class, 'update'])->name('tickets.bulk');
             Route::post('tickets/merge', [TicketBulkController::class, 'merge'])->name('tickets.merge');
             Route::get('bulk-operations', [BulkOperationController::class, 'index'])->name('bulk-operations.index');
@@ -91,6 +95,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
 
             // Tickets (BE-06, BE-07, BE-11)
             Route::apiResource('tickets', TicketController::class);
+            // POST is correct per RFC 9110 §9.3.3: restore is a non-idempotent action on a
+            // soft-deleted resource (uses {id} string, not route-model-binding with withTrashed).
             Route::post('tickets/{id}/restore', [TicketController::class, 'restore'])->name('tickets.restore');
             Route::get('tickets/{ticket}/messages', [TicketMessageController::class, 'index'])->name('tickets.messages.index');
             Route::post('tickets/{ticket}/messages', [TicketMessageController::class, 'store'])->name('tickets.messages.store');
@@ -116,7 +122,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
 
             // Editor Snapshots — collaborative editing state (BE-34)
             Route::get('tickets/{ticket}/editor-state/{type}', [TicketEditorSnapshotController::class, 'show'])->name('tickets.editor-state.show');
-            Route::put('tickets/{ticket}/editor-state/{type}', [TicketEditorSnapshotController::class, 'update'])->name('tickets.editor-state.update');
+            Route::patch('tickets/{ticket}/editor-state/{type}', [TicketEditorSnapshotController::class, 'update'])->name('tickets.editor-state.update');
             Route::delete('tickets/{ticket}/editor-state/{type}', [TicketEditorSnapshotController::class, 'destroy'])->name('tickets.editor-state.destroy');
 
             // Automation Logs (OE-02a)
@@ -125,6 +131,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
 
             // Contacts (BE-08)
             Route::apiResource('contacts', ContactController::class);
+            // POST is correct per RFC 9110 §9.3.3: restore is a non-idempotent action on a
+            // soft-deleted resource (uses {id} string, not route-model-binding with withTrashed).
             Route::post('contacts/{id}/restore', [ContactController::class, 'restore'])->name('contacts.restore');
             // Inboxes (BE-09)
             Route::apiResource('inboxes', InboxController::class);
