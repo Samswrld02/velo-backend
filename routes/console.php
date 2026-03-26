@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\CheckDealRotJob;
 use App\Jobs\CheckSlaDeadlinesJob;
 use App\Jobs\SyncGmailInboxJob;
 use App\Models\CronJob;
@@ -17,6 +18,7 @@ Schedule::call(function (): void {
     $jobMap = [
         'gmail_sync' => fn () => SyncGmailInboxJob::dispatch(),
         'check_sla_deadlines' => fn () => CheckSlaDeadlinesJob::dispatch(),
+        'check_deal_rot' => fn () => CheckDealRotJob::dispatch(),
     ];
 
     CronJob::where('is_active', true)

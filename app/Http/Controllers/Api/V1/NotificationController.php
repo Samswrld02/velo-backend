@@ -19,13 +19,20 @@ class NotificationController extends Controller
         $this->authorize('viewAny', Notification::class);
 
         $inboxIds = $this->accessibleInboxIds($request);
+        $userId = $request->user()->id;
 
-        $notifications = Notification::whereIn('inbox_id', $inboxIds)
+        $notifications = Notification::where(function ($q) use ($inboxIds, $userId) {
+            $q->whereIn('inbox_id', $inboxIds)
+                ->orWhere('user_id', $userId);
+        })
             ->orderByDesc('created_at')
             ->limit(50)
             ->get();
 
-        $unreadCount = Notification::whereIn('inbox_id', $inboxIds)
+        $unreadCount = Notification::where(function ($q) use ($inboxIds, $userId) {
+            $q->whereIn('inbox_id', $inboxIds)
+                ->orWhere('user_id', $userId);
+        })
             ->where('is_read', false)
             ->count();
 
@@ -51,8 +58,12 @@ class NotificationController extends Controller
         $this->authorize('viewAny', Notification::class);
 
         $inboxIds = $this->accessibleInboxIds($request);
+        $userId = $request->user()->id;
 
-        Notification::whereIn('inbox_id', $inboxIds)
+        Notification::where(function ($q) use ($inboxIds, $userId) {
+            $q->whereIn('inbox_id', $inboxIds)
+                ->orWhere('user_id', $userId);
+        })
             ->where('is_read', false)
             ->update(['is_read' => true]);
 
@@ -93,13 +104,16 @@ class NotificationController extends Controller
     }
 
     /**
-     * Ensure the notification belongs to an inbox in the current organization.
-     * Notification has no organization_id column — scope is verified via inbox FK.
-     * Must bypass all global scopes on Inbox to check cross-org ownership.
+     * Ensure the notification belongs to the current organization.
+     * Scope is verified via inbox FK or crm_deal FK.
      */
     private function ensureOrganizationScope(Notification $notification): void
     {
-        $orgId = $notification->inbox()->withoutGlobalScopes()->value('organization_id');
+        $orgId = $notification->inbox_id
+            ? $notification->inbox()->withoutGlobalScopes()->value('organization_id')
+            : ($notification->crm_deal_id
+                ? $notification->crmDeal()->withoutGlobalScopes()->value('organization_id')
+                : null);
 
         if (! $orgId || $orgId !== app('current_organization_id')) {
             throw new ModelNotFoundException;
