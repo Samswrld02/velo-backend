@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Enums\ErrorCode;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Inbox\StoreInboxRequest;
 use App\Http\Requests\Inbox\UpdateInboxRequest;
@@ -93,7 +94,7 @@ class InboxController extends Controller
         $this->authorize('update', $inbox);
 
         if ($inbox->connection_type !== 'gmail') {
-            return response()->json(['message' => 'Dit postvak is niet van het type Gmail.'], 422);
+            return response()->json(['message' => 'Dit postvak is niet van het type Gmail.', 'code' => ErrorCode::InboxNotGmail->value], 422);
         }
 
         SyncGmailInboxJob::dispatch($inbox->id)->onQueue('gmail');

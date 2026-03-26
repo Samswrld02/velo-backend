@@ -20,7 +20,8 @@ test('it returns 403 for non-admin users', function () {
     $this->actingAs($user)
         ->getJson('/test/admin-route')
         ->assertForbidden()
-        ->assertJsonPath('message', 'Geen toegang.');
+        ->assertJsonPath('message', 'Geen toegang.')
+        ->assertJsonPath('code', 'ADMIN_REQUIRED');
 });
 
 test('it passes through for admin users', function () {

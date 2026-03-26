@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Enums\ErrorCode;
 use App\Models\Contact;
 use App\Models\CrmActivity;
 use App\Models\CrmDeal;
@@ -70,6 +71,7 @@ class AppServiceProvider extends ServiceProvider
                 ->response(function (Request $request, array $headers) {
                     return response()->json([
                         'message' => 'Te veel inlogpogingen. Probeer het over een minuut opnieuw.',
+                        'code' => ErrorCode::RateLimitExceeded->value,
                     ], 429, $headers);
                 });
         });

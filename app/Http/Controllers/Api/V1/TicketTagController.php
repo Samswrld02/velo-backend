@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Enums\ErrorCode;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\TicketTag\StoreTicketTagRequest;
 use App\Http\Requests\TicketTag\UpdateTicketTagRequest;
@@ -42,7 +43,7 @@ class TicketTagController extends Controller
                 'organization_id' => app('current_organization_id'),
             ]));
         } catch (UniqueConstraintViolationException) {
-            return response()->json(['message' => 'Er bestaat al een tag met deze naam.'], 422);
+            return response()->json(['message' => 'Er bestaat al een tag met deze naam.', 'code' => ErrorCode::TagAlreadyExists->value], 422);
         }
 
         return (new TicketTagResource($tag))
@@ -58,7 +59,7 @@ class TicketTagController extends Controller
         try {
             $tag->update($request->validated());
         } catch (UniqueConstraintViolationException) {
-            return response()->json(['message' => 'Er bestaat al een tag met deze naam.'], 422);
+            return response()->json(['message' => 'Er bestaat al een tag met deze naam.', 'code' => ErrorCode::TagAlreadyExists->value], 422);
         }
 
         return new TicketTagResource($tag);

@@ -23,7 +23,8 @@ test('it returns 422 when X-Organization-Id header is missing', function () {
     $this->actingAs($user)
         ->getJson('/test/org-route')
         ->assertStatus(422)
-        ->assertJsonPath('message', 'Organisatie-header vereist.');
+        ->assertJsonPath('message', 'Organisatie-header vereist.')
+        ->assertJsonPath('code', 'ORG_HEADER_REQUIRED');
 });
 
 test('it returns 403 when user is not a member of the organization', function () {
@@ -34,7 +35,8 @@ test('it returns 403 when user is not a member of the organization', function ()
     $this->actingAs($user)
         ->getJson('/test/org-route', ['X-Organization-Id' => $org->id])
         ->assertForbidden()
-        ->assertJsonPath('message', 'Geen lid van deze organisatie.');
+        ->assertJsonPath('message', 'Geen lid van deze organisatie.')
+        ->assertJsonPath('code', 'ORG_MEMBERSHIP_REQUIRED');
 });
 
 test('it passes through for organization members', function () {

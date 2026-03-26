@@ -45,7 +45,8 @@ test('it returns 401 for invalid credentials', function () {
     ]);
 
     $response->assertUnauthorized()
-        ->assertJsonPath('message', 'De inloggegevens zijn onjuist.');
+        ->assertJsonPath('message', 'De inloggegevens zijn onjuist.')
+        ->assertJsonPath('code', 'INVALID_CREDENTIALS');
 });
 
 test('it returns 403 for inactive user', function () {
@@ -57,14 +58,16 @@ test('it returns 403 for inactive user', function () {
     ]);
 
     $response->assertForbidden()
-        ->assertJsonPath('message', 'Uw account is gedeactiveerd.');
+        ->assertJsonPath('message', 'Uw account is gedeactiveerd.')
+        ->assertJsonPath('code', 'ACCOUNT_DEACTIVATED');
 });
 
 test('it returns 422 for missing fields', function () {
     $response = $this->postJson('/api/v1/login', []);
 
     $response->assertUnprocessable()
-        ->assertJsonValidationErrors(['email', 'password']);
+        ->assertJsonValidationErrors(['email', 'password'])
+        ->assertJsonPath('code', 'VALIDATION_ERROR');
 });
 
 test('it regenerates session on login', function () {
@@ -94,7 +97,8 @@ test('it returns 429 after exceeding the login rate limit', function () {
     ]);
 
     $response->assertStatus(429)
-        ->assertJsonPath('message', 'Te veel inlogpogingen. Probeer het over een minuut opnieuw.');
+        ->assertJsonPath('message', 'Te veel inlogpogingen. Probeer het over een minuut opnieuw.')
+        ->assertJsonPath('code', 'RATE_LIMIT_EXCEEDED');
 });
 
 test('it includes a Retry-After header in the 429 response', function () {

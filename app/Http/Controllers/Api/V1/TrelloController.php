@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Enums\ErrorCode;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Trello\StoreTrelloCardRequest;
 use App\Http\Requests\Trello\StoreTrelloConnectionRequest;
@@ -25,7 +26,7 @@ class TrelloController extends Controller
         $apiKey = config('services.trello.key');
 
         if (! $apiKey) {
-            return response()->json(['message' => 'Trello API-sleutel niet geconfigureerd.'], 422);
+            return response()->json(['message' => 'Trello API-sleutel niet geconfigureerd.', 'code' => ErrorCode::TrelloApiKeyMissing->value], 422);
         }
 
         $url = 'https://trello.com/1/authorize?'.http_build_query([
@@ -129,7 +130,7 @@ class TrelloController extends Controller
         $token = $org?->trello_api_token;
 
         if (! $token) {
-            abort(422, 'Organisatie heeft geen Trello-token geconfigureerd.');
+            abort(response()->json(['message' => 'Organisatie heeft geen Trello-token geconfigureerd.', 'code' => ErrorCode::TrelloTokenMissing->value], 422));
         }
 
         return $token;
