@@ -165,6 +165,134 @@ test('stats: returns sla_breached_count', function () {
         ->assertJson(['sla_breached_count' => 2]);
 });
 
+test('stats: returns sla_breaching_soon_count for tickets near SLA deadline', function () {
+    // Breaching soon: deadline within 2 hours, not breached, open status
+    Ticket::factory()->count(2)->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'sla_breached' => false,
+        'sla_deadline' => now()->addHour(),
+        'status' => 'new',
+    ]);
+
+    // Already breached — should NOT count
+    Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'sla_breached' => true,
+        'sla_deadline' => now()->addMinutes(30),
+        'status' => 'new',
+    ]);
+
+    // Deadline too far out — should NOT count
+    Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'sla_breached' => false,
+        'sla_deadline' => now()->addHours(5),
+        'status' => 'new',
+    ]);
+
+    // Resolved ticket — should NOT count
+    Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'sla_breached' => false,
+        'sla_deadline' => now()->addHour(),
+        'status' => 'resolved',
+        'resolved_at' => now(),
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/dashboard/stats', $this->headers);
+
+    $response->assertOk()
+        ->assertJson(['sla_breaching_soon_count' => 2]);
+});
+
+test('stats: returns sla_compliance_rate and sla_projected_compliance_rate', function () {
+    // 10 tickets with SLA deadline, 2 breached, 3 breaching soon
+    Ticket::factory()->count(5)->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'sla_breached' => false,
+        'sla_deadline' => now()->addDays(3),
+        'status' => 'new',
+    ]);
+
+    Ticket::factory()->count(2)->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'sla_breached' => true,
+        'sla_deadline' => now()->subHour(),
+        'status' => 'new',
+    ]);
+
+    Ticket::factory()->count(3)->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'sla_breached' => false,
+        'sla_deadline' => now()->addHour(),
+        'status' => 'in_progress',
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/dashboard/stats', $this->headers);
+
+    $response->assertOk();
+    // compliance = (10 - 2) / 10 * 100 = 80.0
+    expect($response->json('sla_compliance_rate'))->toEqual(80.0);
+    // projected = (10 - 2 - 3) / 10 * 100 = 50.0
+    expect($response->json('sla_projected_compliance_rate'))->toEqual(50.0);
+});
+
+test('stats: returns null compliance rates when no tickets have SLA deadline', function () {
+    Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'sla_deadline' => null,
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/dashboard/stats', $this->headers);
+
+    $response->assertOk()
+        ->assertJson([
+            'sla_compliance_rate' => null,
+            'sla_projected_compliance_rate' => null,
+        ]);
+});
+
+test('stats: sla_breaching_soon_count scoped to current org', function () {
+    $otherOrg = Organization::factory()->create();
+    $otherInbox = Inbox::factory()->create(['organization_id' => $otherOrg->id]);
+    $otherContact = Contact::factory()->create(['organization_id' => $otherOrg->id]);
+
+    // Other org ticket breaching soon — should NOT count
+    Ticket::factory()->create([
+        'organization_id' => $otherOrg->id,
+        'inbox_id' => $otherInbox->id,
+        'requester_id' => $otherContact->id,
+        'sla_breached' => false,
+        'sla_deadline' => now()->addHour(),
+        'status' => 'new',
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/dashboard/stats', $this->headers);
+
+    $response->assertOk()
+        ->assertJson(['sla_breaching_soon_count' => 0]);
+});
+
 test('stats: returns this_week_count', function () {
     // This week
     Ticket::factory()->count(3)->create([
@@ -671,6 +799,9 @@ test('all endpoints return empty/zero for org with no data', function () {
             'avg_resolution_time_hours' => null,
             'this_week_count' => 0,
             'sla_breached_count' => 0,
+            'sla_breaching_soon_count' => 0,
+            'sla_compliance_rate' => null,
+            'sla_projected_compliance_rate' => null,
         ]);
 
     $trend = $this->actingAs($this->user)
