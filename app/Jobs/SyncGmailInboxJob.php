@@ -35,17 +35,16 @@ class SyncGmailInboxJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable;
 
-    public string $connection = 'database-gmail';
+    public $timeout = 3600;
 
-    public string $queue = 'gmail';
-
-    public int $timeout = 3600;
-
-    public int $tries = 1;
+    public $tries = 1;
 
     public function __construct(
         public readonly ?string $inboxId = null,
-    ) {}
+    ) {
+        $this->connection = 'database-gmail';
+        $this->queue = 'gmail';
+    }
 
     public function failed(\Throwable $exception): void
     {
@@ -202,17 +201,16 @@ class SyncGmailInboxJob implements ShouldQueue
             $newSyncedAt = now();
         }
 
-        // Persist history_id only when zero message failures occurred
-        $updateData = ['last_synced_at' => $newSyncedAt];
+        // Persist history_id only when zero message failures occurred.
+        // Use Eloquent save() so the encrypted:array cast encrypts gmail_credentials properly.
+        $inbox->last_synced_at = $newSyncedAt;
         if (empty($failedTimestamps) && $newHistoryId) {
             $freshCredentials = $inbox->gmail_credentials;
             $freshCredentials['history_id'] = $newHistoryId;
-            $updateData['gmail_credentials'] = $freshCredentials;
             $inbox->gmail_credentials = $freshCredentials;
         }
 
-        Inbox::withoutGlobalScopes()->where('id', $inbox->id)->update($updateData);
-        $inbox->last_synced_at = $newSyncedAt;
+        $inbox->saveQuietly();
 
         return $processedCount;
     }
