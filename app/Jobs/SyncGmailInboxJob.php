@@ -11,8 +11,6 @@ use App\Enums\TicketType;
 use App\Events\MessageCreated;
 use App\Events\TicketUpdated;
 use App\Models\Contact;
-use App\Models\CronExecutionLog;
-use App\Models\CronJob;
 use App\Models\Inbox;
 use App\Models\Notification;
 use App\Models\Organization;
@@ -56,60 +54,18 @@ class SyncGmailInboxJob implements ShouldQueue
 
     public function handle(GmailService $gmailService, EmailBlockPatternService $blockPatternService, SlaService $slaService): void
     {
-        $cronJob = CronJob::where('function_name', 'gmail_sync')->first();
-        $executionLog = null;
-        $startTime = now();
-        $processedCount = 0;
+        $inboxes = Inbox::withoutGlobalScopes()
+            ->where('connection_type', 'gmail')
+            ->where('is_active', true)
+            ->when($this->inboxId, fn ($q) => $q->where('id', $this->inboxId))
+            ->get();
 
-        if ($cronJob) {
-            $executionLog = CronExecutionLog::create([
-                'job_id' => $cronJob->id,
-                'started_at' => $startTime,
-                'status' => 'running',
-            ]);
-        }
-
-        try {
-            $inboxes = Inbox::withoutGlobalScopes()
-                ->where('connection_type', 'gmail')
-                ->where('is_active', true)
-                ->when($this->inboxId, fn ($q) => $q->where('id', $this->inboxId))
-                ->get();
-
-            foreach ($inboxes as $inbox) {
-                try {
-                    $processedCount += $this->syncInbox($inbox, $gmailService, $blockPatternService, $slaService);
-                } catch (\Throwable $e) {
-                    Log::error("Gmail sync mislukt voor inbox {$inbox->id}: ".$e->getMessage());
-                }
+        foreach ($inboxes as $inbox) {
+            try {
+                $this->syncInbox($inbox, $gmailService, $blockPatternService, $slaService);
+            } catch (\Throwable $e) {
+                Log::error("Gmail sync mislukt voor inbox {$inbox->id}: ".$e->getMessage());
             }
-
-            if ($executionLog) {
-                $executionLog->update([
-                    'completed_at' => now(),
-                    'status' => 'success',
-                    'records_processed' => $processedCount,
-                    'execution_time_ms' => now()->diffInMilliseconds($startTime),
-                ]);
-            }
-
-            if ($cronJob) {
-                $cronJob->update([
-                    'last_run_at' => now(),
-                    'next_run_at' => now()->addMinutes($cronJob->interval_minutes),
-                ]);
-            }
-        } catch (\Throwable $e) {
-            if ($executionLog) {
-                $executionLog->update([
-                    'completed_at' => now(),
-                    'status' => 'failed',
-                    'error_message' => $e->getMessage(),
-                    'execution_time_ms' => now()->diffInMilliseconds($startTime),
-                ]);
-            }
-
-            throw $e;
         }
     }
 

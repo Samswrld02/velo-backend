@@ -5,8 +5,6 @@ use App\Events\NotificationCreated;
 use App\Events\TicketUpdated;
 use App\Jobs\CheckSlaDeadlinesJob;
 use App\Jobs\SendSlaWarningEmailJob;
-use App\Models\CronExecutionLog;
-use App\Models\CronJob;
 use App\Models\Notification;
 use App\Models\Ticket;
 use Illuminate\Support\Facades\Event;
@@ -135,37 +133,6 @@ test('processes multiple breached tickets', function () {
     expect(Notification::count())->toBe(3);
 });
 
-test('creates cron_execution_log entry on success', function () {
-    $cronJob = CronJob::create([
-        'name' => 'Check SLA Deadlines',
-        'function_name' => 'check_sla_deadlines',
-        'interval_minutes' => 15,
-        'is_active' => true,
-    ]);
-
-    (new CheckSlaDeadlinesJob)->handle();
-
-    $log = CronExecutionLog::where('job_id', $cronJob->id)->first();
-    expect($log)->not->toBeNull();
-    expect($log->status)->toBe('success');
-    expect($log->completed_at)->not->toBeNull();
-});
-
-test('updates cron_job timestamps after run', function () {
-    $cronJob = CronJob::create([
-        'name' => 'Check SLA Deadlines',
-        'function_name' => 'check_sla_deadlines',
-        'interval_minutes' => 15,
-        'is_active' => true,
-    ]);
-
-    (new CheckSlaDeadlinesJob)->handle();
-
-    $cronJob->refresh();
-    expect($cronJob->last_run_at)->not->toBeNull();
-    expect($cronJob->next_run_at)->not->toBeNull();
-});
-
 test('running twice does not double-breach or double-notify', function () {
     Ticket::factory()->create([
         'sla_deadline' => now()->subHour(),
@@ -181,20 +148,18 @@ test('running twice does not double-breach or double-notify', function () {
     expect(Notification::count())->toBe(1);
 });
 
-test('runs without cron_job row', function () {
+test('processes tickets correctly', function () {
     $ticket = Ticket::factory()->create([
         'sla_deadline' => now()->subHour(),
         'sla_breached' => false,
         'status' => TicketStatus::New,
     ]);
 
-    // No CronJob exists — job should still process tickets
     (new CheckSlaDeadlinesJob)->handle();
 
     $ticket->refresh();
     expect($ticket->sla_breached)->toBeTrue();
     expect(Notification::count())->toBe(1);
-    expect(CronExecutionLog::count())->toBe(0);
 });
 
 test('processes more than 100 tickets via chunking', function () {

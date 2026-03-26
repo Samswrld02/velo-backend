@@ -12,7 +12,6 @@ use App\Http\Controllers\Api\V1\CrmAnalyticsController;
 use App\Http\Controllers\Api\V1\CrmDealController;
 use App\Http\Controllers\Api\V1\CrmPipelineController;
 use App\Http\Controllers\Api\V1\CrmPipelineStageController;
-use App\Http\Controllers\Api\V1\CronJobController;
 use App\Http\Controllers\Api\V1\DashboardController;
 use App\Http\Controllers\Api\V1\DiscordHookController;
 use App\Http\Controllers\Api\V1\DiscordLogController;
@@ -74,11 +73,6 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
                 ->name('organizations.logo');
             // Trello Commands (BE-25)
             Route::apiResource('trello-commands', TrelloCommandController::class);
-            // Cron Jobs & Monitoring (BE-27)
-            Route::get('cron-jobs', [CronJobController::class, 'index'])->name('cron-jobs.index');
-            Route::patch('cron-jobs/{job}', [CronJobController::class, 'update'])->name('cron-jobs.update');
-            Route::post('cron-jobs/{job}/trigger', [CronJobController::class, 'trigger'])->name('cron-jobs.trigger');
-            Route::get('cron-jobs/{job}/logs', [CronJobController::class, 'logs'])->name('cron-jobs.logs');
         });
 
         // Org-scoped routes (BE-05: SetCurrentOrganization middleware)

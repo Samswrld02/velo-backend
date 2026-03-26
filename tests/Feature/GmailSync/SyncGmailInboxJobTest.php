@@ -9,8 +9,6 @@ use App\Jobs\ExecuteAutomationRulesJob;
 use App\Jobs\SendDiscordLogJob;
 use App\Jobs\SyncGmailInboxJob;
 use App\Models\Contact;
-use App\Models\CronExecutionLog;
-use App\Models\CronJob;
 use App\Models\EmailBlockPattern;
 use App\Models\Inbox;
 use App\Models\Notification;
@@ -599,51 +597,6 @@ test('updates last_synced_at on inbox', function () {
 
     $inbox->refresh();
     expect($inbox->last_synced_at)->not->toBeNull();
-});
-
-// --- Cron Monitoring ---
-
-test('updates cron_jobs timestamps when matching cron entry found', function () {
-    $cronJob = CronJob::create([
-        'name' => 'Gmail Sync',
-        'function_name' => 'gmail_sync',
-        'interval_minutes' => 5,
-        'is_active' => true,
-    ]);
-
-    createGmailInbox();
-
-    Http::fake([
-        'gmail.googleapis.com/*' => Http::response(['messages' => []]),
-    ]);
-
-    (new SyncGmailInboxJob)->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
-
-    $cronJob->refresh();
-    expect($cronJob->last_run_at)->not->toBeNull();
-    expect($cronJob->next_run_at)->not->toBeNull();
-});
-
-test('creates cron_execution_log entry', function () {
-    $cronJob = CronJob::create([
-        'name' => 'Gmail Sync',
-        'function_name' => 'gmail_sync',
-        'interval_minutes' => 5,
-        'is_active' => true,
-    ]);
-
-    createGmailInbox();
-
-    Http::fake([
-        'gmail.googleapis.com/*' => Http::response(['messages' => []]),
-    ]);
-
-    (new SyncGmailInboxJob)->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
-
-    $log = CronExecutionLog::where('job_id', $cronJob->id)->first();
-    expect($log)->not->toBeNull();
-    expect($log->status)->toBe('success');
-    expect($log->completed_at)->not->toBeNull();
 });
 
 // --- Error Resilience ---
