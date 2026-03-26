@@ -22,11 +22,13 @@ test('days_since_activity returns number of days since stage_changed_at', functi
 test('days_since_activity returns null when stage_changed_at is null', function () {
     $stage = CrmPipelineStage::factory()->create();
 
-    $deal = CrmDeal::factory()->create([
+    $deal = CrmDeal::factory()->make([
         'stage_id' => $stage->id,
         'stage_changed_at' => null,
+        'created_at' => now(),
+        'updated_at' => now(),
     ]);
-    $deal->load('stage');
+    $deal->setRelation('stage', $stage);
 
     $resource = (new CrmDealResource($deal))->toArray(new Request);
 

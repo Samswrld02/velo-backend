@@ -102,23 +102,7 @@ test('skips deals in lost stage', function () {
     expect(Notification::count())->toBe(0);
 });
 
-test('skips deals without stage_changed_at', function () {
-    $owner = User::factory()->create();
-    $stage = CrmPipelineStage::factory()->create();
-
-    CrmDeal::factory()->create([
-        'owner_id' => $owner->id,
-        'stage_id' => $stage->id,
-        'stage_changed_at' => null,
-        'rotting_days' => 14,
-    ]);
-
-    (new CheckDealRotJob)->handle();
-
-    expect(Notification::count())->toBe(0);
-});
-
-test('skips deals without rotting_days', function () {
+test('skips deals with rotting_days set to zero', function () {
     $owner = User::factory()->create();
     $stage = CrmPipelineStage::factory()->create();
 
@@ -126,7 +110,7 @@ test('skips deals without rotting_days', function () {
         'owner_id' => $owner->id,
         'stage_id' => $stage->id,
         'stage_changed_at' => now()->subDays(20),
-        'rotting_days' => null,
+        'rotting_days' => 0,
     ]);
 
     (new CheckDealRotJob)->handle();

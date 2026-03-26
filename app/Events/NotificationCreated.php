@@ -13,7 +13,7 @@ class NotificationCreated implements ShouldBroadcast
 
     public function __construct(
         public readonly string $notificationId,
-        public readonly string $inboxId,
+        public readonly ?string $inboxId,
         public readonly string $organizationId,
     ) {}
 
