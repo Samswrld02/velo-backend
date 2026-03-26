@@ -59,13 +59,15 @@ class User extends Authenticatable
     /**
      * Default notification preferences for new accounts.
      *
-     * @return array<string, bool>
+     * @return array{notifications: array<string, bool>}
      */
     public static function defaultPreferences(): array
     {
         return [
-            'ticket_assigned' => true,
-            'sla_warning' => true,
+            'notifications' => [
+                'ticket_assigned' => true,
+                'sla_warning' => true,
+            ],
         ];
     }
 

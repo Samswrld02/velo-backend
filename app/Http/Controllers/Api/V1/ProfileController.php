@@ -33,7 +33,15 @@ class ProfileController extends Controller
             abort(403);
         }
 
-        $user->update($request->validated());
+        $data = $request->validated();
+
+        // Preserve unknown preference keys (e.g. theme) while the nested
+        // validation rules enforce correct types for known keys.
+        if ($request->has('preferences')) {
+            $data['preferences'] = $request->input('preferences');
+        }
+
+        $user->update($data);
 
         return new UserResource($user->fresh()->load('roles'));
     }
