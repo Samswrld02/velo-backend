@@ -29,6 +29,6 @@ class CrmDealPolicy
 
     public function delete(User $user, CrmDeal $deal): bool
     {
-        return true;
+        return $deal->owner_id === $user->id;
     }
 }

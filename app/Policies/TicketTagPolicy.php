@@ -24,11 +24,11 @@ class TicketTagPolicy
 
     public function update(User $user, TicketTag $tag): bool
     {
-        return true;
+        return false;
     }
 
     public function delete(User $user, TicketTag $tag): bool
     {
-        return true;
+        return false;
     }
 }

@@ -19,16 +19,16 @@ class EmailBlockPatternPolicy
 
     public function create(User $user): bool
     {
-        return true;
+        return false;
     }
 
     public function update(User $user, EmailBlockPattern $pattern): bool
     {
-        return true;
+        return false;
     }
 
     public function delete(User $user, EmailBlockPattern $pattern): bool
     {
-        return true;
+        return false;
     }
 }

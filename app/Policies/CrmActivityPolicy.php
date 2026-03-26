@@ -24,11 +24,11 @@ class CrmActivityPolicy
 
     public function update(User $user, CrmActivity $activity): bool
     {
-        return true;
+        return $activity->created_by === $user->id;
     }
 
     public function delete(User $user, CrmActivity $activity): bool
     {
-        return true;
+        return $activity->created_by === $user->id;
     }
 }
