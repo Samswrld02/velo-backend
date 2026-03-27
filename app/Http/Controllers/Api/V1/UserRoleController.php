@@ -29,7 +29,7 @@ class UserRoleController extends Controller
         $this->authorize('viewAny', User::class);
 
         $users = QueryBuilder::for(User::class)
-            ->allowedFilters([
+            ->allowedFilters(
                 // MySQL uses backslash as the default ESCAPE character for LIKE patterns.
                 // This escaping relies on that default behaviour (no explicit ESCAPE clause needed).
                 AllowedFilter::callback('search', function ($query, $value): void {
@@ -39,7 +39,7 @@ class UserRoleController extends Controller
                             ->orWhere('email', 'like', "%{$safe}%");
                     });
                 }),
-            ])
+            )
             ->with('roles')
             ->orderBy('name')
             ->paginate(min($request->integer('per_page', 25), 100));
