@@ -33,6 +33,33 @@ class DashboardController extends Controller
 
         $slaBreachedCount = Ticket::where('sla_breached', true)->count();
 
+        $slaBreachingSoonCount = DB::table('tickets')
+            ->where('organization_id', $orgId)
+            ->where('sla_breached', false)
+            ->whereNotNull('sla_deadline')
+            ->where('sla_deadline', '>', now())
+            ->where('sla_deadline', '<=', now()->addHours(2))
+            ->whereNotIn('status', ['resolved', 'closed'])
+            ->count();
+
+        $ticketsWithSla = DB::table('tickets')
+            ->where('organization_id', $orgId)
+            ->whereNotNull('sla_deadline')
+            ->count();
+
+        $orgSlaBreachedCount = DB::table('tickets')
+            ->where('organization_id', $orgId)
+            ->where('sla_breached', true)
+            ->count();
+
+        $slaComplianceRate = $ticketsWithSla > 0
+            ? round(($ticketsWithSla - $orgSlaBreachedCount) / $ticketsWithSla * 100, 1)
+            : null;
+
+        $slaProjectedComplianceRate = $ticketsWithSla > 0
+            ? round(($ticketsWithSla - $orgSlaBreachedCount - $slaBreachingSoonCount) / $ticketsWithSla * 100, 1)
+            : null;
+
         return response()->json([
             'new_count' => (int) ($statusCounts['new'] ?? 0),
             'in_progress_count' => (int) ($statusCounts['in_progress'] ?? 0),
@@ -42,6 +69,9 @@ class DashboardController extends Controller
             'avg_resolution_time_hours' => $avgResolutionHours,
             'this_week_count' => $thisWeekCount,
             'sla_breached_count' => $slaBreachedCount,
+            'sla_breaching_soon_count' => $slaBreachingSoonCount,
+            'sla_compliance_rate' => $slaComplianceRate,
+            'sla_projected_compliance_rate' => $slaProjectedComplianceRate,
         ]);
     }
 
