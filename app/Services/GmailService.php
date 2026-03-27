@@ -119,13 +119,14 @@ class GmailService
     /**
      * Fetch messages from Gmail API with pagination.
      *
-     * @return array<int, array<string, mixed>>
+     * @return array{messages: array<int, array<string, mixed>>, historyId: string|null}
      */
     public function fetchMessages(string $accessToken, int $afterTimestampMs): array
     {
         $afterSeconds = intdiv($afterTimestampMs, 1000);
         $messages = [];
         $pageToken = null;
+        $historyId = null;
 
         do {
             $params = [
@@ -147,6 +148,11 @@ class GmailService
             $data = $response->json();
             $messageIds = $data['messages'] ?? [];
 
+            // Capture historyId from each page (last page wins)
+            if (isset($data['historyId'])) {
+                $historyId = $data['historyId'];
+            }
+
             foreach ($messageIds as $messageRef) {
                 $fullMessage = $this->fetchFullMessage($accessToken, $messageRef['id']);
                 if ($fullMessage) {
@@ -157,7 +163,65 @@ class GmailService
             $pageToken = $data['nextPageToken'] ?? null;
         } while ($pageToken);
 
-        return $messages;
+        return ['messages' => $messages, 'historyId' => $historyId];
+    }
+
+    /**
+     * Fetch message IDs changed since a given historyId using Gmail History API.
+     *
+     * Returns null when the historyId is expired/invalid (404/410), signalling
+     * the caller should fall back to a full backfill.
+     *
+     * @return array{messageIds: string[], historyId: string}|null
+     */
+    public function fetchHistory(string $accessToken, string $startHistoryId): ?array
+    {
+        $messageIds = [];
+        $pageToken = null;
+        $historyId = null;
+
+        do {
+            $params = [
+                'startHistoryId' => $startHistoryId,
+                'historyTypes' => 'messageAdded',
+                'maxResults' => 100,
+            ];
+
+            if ($pageToken) {
+                $params['pageToken'] = $pageToken;
+            }
+
+            $response = Http::withToken($accessToken)
+                ->get(self::GMAIL_API_BASE.'/history', $params);
+
+            // 404/410 means the historyId is expired — caller should full-backfill
+            if (in_array($response->status(), [404, 410], true)) {
+                return null;
+            }
+
+            if (! $response->successful()) {
+                throw new \RuntimeException('Gmail history ophalen mislukt: '.$response->body());
+            }
+
+            $data = $response->json();
+
+            if (isset($data['historyId'])) {
+                $historyId = $data['historyId'];
+            }
+
+            foreach ($data['history'] ?? [] as $record) {
+                foreach ($record['messagesAdded'] ?? [] as $added) {
+                    $messageIds[] = $added['message']['id'];
+                }
+            }
+
+            $pageToken = $data['nextPageToken'] ?? null;
+        } while ($pageToken);
+
+        return [
+            'messageIds' => array_unique($messageIds),
+            'historyId' => $historyId ?? $startHistoryId,
+        ];
     }
 
     /**

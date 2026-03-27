@@ -63,13 +63,14 @@ function fakeGmailMessage(array $overrides = []): array
  * @param  list<array<string, mixed>>  $messages
  * @return array<string, Response|PromiseInterface>
  */
-function fakeGmailApiResponses(array $messages): array
+function fakeGmailApiResponses(array $messages, string $historyId = '12345'): array
 {
     $messageList = array_map(fn ($m) => ['id' => $m['id'], 'threadId' => $m['threadId']], $messages);
 
     $responses = [
         'gmail.googleapis.com/gmail/v1/users/me/messages?*' => Http::response([
             'messages' => $messageList,
+            'historyId' => $historyId,
         ]),
     ];
 
@@ -78,6 +79,45 @@ function fakeGmailApiResponses(array $messages): array
     }
 
     return $responses;
+}
+
+function createGmailInboxWithHistoryId(?Organization $org = null, string $historyId = '99999'): Inbox
+{
+    $org = $org ?? Organization::factory()->create();
+
+    return Inbox::factory()->gmail()->create([
+        'organization_id' => $org->id,
+        'gmail_credentials' => [
+            'access_token' => 'test-access-token',
+            'refresh_token' => 'test-refresh-token',
+            'expires_at' => now()->addHour()->getTimestampMs(),
+            'client_id' => 'test-client-id',
+            'client_secret' => 'test-client-secret',
+            'connected' => true,
+            'history_id' => $historyId,
+        ],
+    ]);
+}
+
+/**
+ * Build fake Gmail History API responses.
+ *
+ * @param  list<string>  $messageIds
+ */
+function fakeGmailHistoryApiResponse(array $messageIds, string $historyId = '100000'): array
+{
+    $history = [];
+    if (! empty($messageIds)) {
+        $messagesAdded = array_map(fn ($id) => ['message' => ['id' => $id]], $messageIds);
+        $history[] = ['messagesAdded' => $messagesAdded];
+    }
+
+    return [
+        'gmail.googleapis.com/gmail/v1/users/me/history?*' => Http::response([
+            'history' => $history,
+            'historyId' => $historyId,
+        ]),
+    ];
 }
 
 function createGmailInbox(?Organization $org = null): Inbox
@@ -754,7 +794,7 @@ test('regresses last_synced_at to failed message timestamp minus one second on f
 
     $gmailService = Mockery::mock(GmailService::class);
     $gmailService->shouldReceive('refreshTokenIfNeeded')->andReturn('test-token');
-    $gmailService->shouldReceive('fetchMessages')->andReturn([$failingMsg]);
+    $gmailService->shouldReceive('fetchMessages')->andReturn(['messages' => [$failingMsg], 'historyId' => '12345']);
     $gmailService->shouldReceive('extractMessageBody')->andThrow(new RuntimeException('API error'));
 
     (new SyncGmailInboxJob($inbox->id))->handle($gmailService, app(EmailBlockPatternService::class), app(SlaService::class));
@@ -787,7 +827,7 @@ test('floors last_synced_at regression at 24 hours ago', function () {
 
     $gmailService = Mockery::mock(GmailService::class);
     $gmailService->shouldReceive('refreshTokenIfNeeded')->andReturn('test-token');
-    $gmailService->shouldReceive('fetchMessages')->andReturn([$failingMsg]);
+    $gmailService->shouldReceive('fetchMessages')->andReturn(['messages' => [$failingMsg], 'historyId' => '12345']);
     $gmailService->shouldReceive('extractMessageBody')->andThrow(new RuntimeException('API error'));
 
     (new SyncGmailInboxJob($inbox->id))->handle($gmailService, app(EmailBlockPatternService::class), app(SlaService::class));
@@ -814,4 +854,131 @@ test('failed() method emits Log::critical with inbox context', function () {
                 && $context['inbox_id'] === 'test-inbox-id'
                 && $context['error'] === 'Queue timeout';
         });
+});
+
+// --- Incremental historyId Sync ---
+
+test('uses incremental sync when history_id exists in credentials', function () {
+    $inbox = createGmailInboxWithHistoryId();
+
+    $msg = fakeGmailMessage(['id' => 'incremental-msg-1', 'threadId' => 'thread-inc-1']);
+
+    Http::fake(array_merge(
+        fakeGmailHistoryApiResponse(['incremental-msg-1'], '100001'),
+        ["gmail.googleapis.com/gmail/v1/users/me/messages/incremental-msg-1?*" => Http::response($msg)],
+    ));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+
+    // Should NOT have called messages.list (full backfill)
+    Http::assertNotSent(fn ($request) => str_contains($request->url(), '/messages?'));
+});
+
+test('falls back to full backfill when history_id returns 404', function () {
+    $inbox = createGmailInboxWithHistoryId();
+
+    $msg = fakeGmailMessage(['id' => 'fallback-msg-1', 'threadId' => 'thread-fb-1']);
+
+    Http::fake(array_merge(
+        ['gmail.googleapis.com/gmail/v1/users/me/history?*' => Http::response(['error' => 'notFound'], 404)],
+        fakeGmailApiResponses([$msg], '200001'),
+    ));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+});
+
+test('falls back to full backfill when history_id returns 410', function () {
+    $inbox = createGmailInboxWithHistoryId();
+
+    $msg = fakeGmailMessage(['id' => 'fallback-msg-2', 'threadId' => 'thread-fb-2']);
+
+    Http::fake(array_merge(
+        ['gmail.googleapis.com/gmail/v1/users/me/history?*' => Http::response(['error' => 'gone'], 410)],
+        fakeGmailApiResponses([$msg], '200002'),
+    ));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+});
+
+test('does full backfill when no history_id in credentials', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage(['id' => 'full-backfill-msg', 'threadId' => 'thread-full-1']);
+
+    Http::fake(fakeGmailApiResponses([$msg], '300001'));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+
+    // Should NOT have called history API
+    Http::assertNotSent(fn ($request) => str_contains($request->url(), '/history?'));
+});
+
+test('persists history_id in credentials after clean run', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage();
+
+    Http::fake(fakeGmailApiResponses([$msg], '500001'));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $inbox->refresh();
+    $credentials = $inbox->gmail_credentials;
+    expect($credentials['history_id'])->toBe('500001');
+});
+
+test('does NOT persist history_id when message processing fails', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+
+    $failingMsg = fakeGmailMessage([
+        'id' => 'fail-hist-msg',
+        'threadId' => 'fail-hist-thread',
+        'internalDate' => (string) now()->subHour()->getTimestampMs(),
+    ]);
+
+    $gmailService = Mockery::mock(GmailService::class);
+    $gmailService->shouldReceive('refreshTokenIfNeeded')->andReturn('test-token');
+    $gmailService->shouldReceive('fetchMessages')->andReturn(['messages' => [$failingMsg], 'historyId' => '600001']);
+    $gmailService->shouldReceive('extractMessageBody')->andThrow(new RuntimeException('Processing error'));
+
+    (new SyncGmailInboxJob($inbox->id))->handle($gmailService, app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $inbox->refresh();
+    $credentials = $inbox->gmail_credentials;
+    expect($credentials)->not->toHaveKey('history_id');
+});
+
+test('updates history_id after successful incremental sync', function () {
+    $inbox = createGmailInboxWithHistoryId(historyId: '80000');
+
+    $msg = fakeGmailMessage(['id' => 'inc-update-msg', 'threadId' => 'thread-inc-update']);
+
+    Http::fake(array_merge(
+        fakeGmailHistoryApiResponse(['inc-update-msg'], '80001'),
+        ["gmail.googleapis.com/gmail/v1/users/me/messages/inc-update-msg?*" => Http::response($msg)],
+    ));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $inbox->refresh();
+    expect($inbox->gmail_credentials['history_id'])->toBe('80001');
+});
+
+test('incremental sync with no new messages still updates history_id', function () {
+    $inbox = createGmailInboxWithHistoryId(historyId: '70000');
+
+    Http::fake(fakeGmailHistoryApiResponse([], '70001'));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $inbox->refresh();
+    expect($inbox->gmail_credentials['history_id'])->toBe('70001');
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
 });
