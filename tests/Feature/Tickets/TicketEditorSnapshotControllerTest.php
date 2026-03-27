@@ -60,7 +60,7 @@ test('update creates snapshot via upsert', function () {
     $binaryState = random_bytes(64);
 
     $response = $this->actingAs($this->user)
-        ->putJson("/api/v1/tickets/{$this->ticket->id}/editor-state/reply", [
+        ->patchJson("/api/v1/tickets/{$this->ticket->id}/editor-state/reply", [
             'state' => base64_encode($binaryState),
         ], ['X-Organization-Id' => $this->org->id]);
 
@@ -85,7 +85,7 @@ test('update replaces existing snapshot', function () {
     $newState = random_bytes(64);
 
     $response = $this->actingAs($this->user)
-        ->putJson("/api/v1/tickets/{$this->ticket->id}/editor-state/note", [
+        ->patchJson("/api/v1/tickets/{$this->ticket->id}/editor-state/note", [
             'state' => base64_encode($newState),
         ], ['X-Organization-Id' => $this->org->id]);
 
@@ -136,7 +136,7 @@ test('cross-org ticket returns 404', function () {
 
 test('update without state returns 422', function () {
     $this->actingAs($this->user)
-        ->putJson("/api/v1/tickets/{$this->ticket->id}/editor-state/reply", [], ['X-Organization-Id' => $this->org->id])
+        ->patchJson("/api/v1/tickets/{$this->ticket->id}/editor-state/reply", [], ['X-Organization-Id' => $this->org->id])
         ->assertUnprocessable()
         ->assertJsonValidationErrors(['state']);
 });
