@@ -67,6 +67,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             // soft-deleted resource (uses {id} string, not route-model-binding with withTrashed).
             Route::post('users/{id}/restore', [UserRoleController::class, 'restore'])->name('users.restore');
             Route::apiResource('organizations', AdminOrganizationController::class);
+            Route::get('organizations/{organization}/users', [AdminOrganizationController::class, 'listUsers'])
+                ->name('organizations.users.index');
             Route::post('organizations/{organization}/users', [AdminOrganizationController::class, 'addUser'])
                 ->name('organizations.users.store');
             Route::delete('organizations/{organization}/users/{user}', [AdminOrganizationController::class, 'removeUser'])
