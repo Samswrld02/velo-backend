@@ -1,0 +1,35 @@
+<?php
+
+namespace App\Enums;
+
+enum ErrorCode: string
+{
+    // Infrastructure
+    case ValidationError = 'VALIDATION_ERROR';
+    case ResourceNotFound = 'RESOURCE_NOT_FOUND';
+    case Forbidden = 'FORBIDDEN';
+    case ServerError = 'SERVER_ERROR';
+
+    // Authentication
+    case InvalidCredentials = 'INVALID_CREDENTIALS';
+    case AccountDeactivated = 'ACCOUNT_DEACTIVATED';
+    case RateLimitExceeded = 'RATE_LIMIT_EXCEEDED';
+
+    // Organization / Tenancy
+    case OrgHeaderRequired = 'ORG_HEADER_REQUIRED';
+    case OrgMembershipRequired = 'ORG_MEMBERSHIP_REQUIRED';
+    case AdminRequired = 'ADMIN_REQUIRED';
+
+    // Webhook
+    case WebhookSignatureMissing = 'WEBHOOK_SIGNATURE_MISSING';
+    case WebhookSignatureInvalid = 'WEBHOOK_SIGNATURE_INVALID';
+
+    // Business Logic
+    case AssigneeAlreadyExists = 'ASSIGNEE_ALREADY_EXISTS';
+    case TagAlreadyExists = 'TAG_ALREADY_EXISTS';
+    case InboxNotGmail = 'INBOX_NOT_GMAIL';
+    case InboxNotInOrg = 'INBOX_NOT_IN_ORG';
+    case TrelloApiKeyMissing = 'TRELLO_API_KEY_MISSING';
+    case TrelloTokenMissing = 'TRELLO_TOKEN_MISSING';
+    case TicketNotDeleted = 'TICKET_NOT_DELETED';
+}

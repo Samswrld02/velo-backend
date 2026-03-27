@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Enums\ErrorCode;
 use App\Enums\TicketChannel;
 use App\Enums\TicketPriority;
 use App\Enums\TicketStatus;
@@ -222,6 +223,7 @@ class TicketController extends Controller
         if (! $ticket->trashed()) {
             return response()->json([
                 'message' => 'Dit ticket is niet verwijderd.',
+                'code' => ErrorCode::TicketNotDeleted->value,
             ], 422);
         }
 

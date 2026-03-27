@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Enums\ErrorCode;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -25,13 +26,13 @@ class VerifyPostmarkWebhookSignature
         $signature = $request->header('X-Postmark-Signature');
 
         if (empty($signature)) {
-            return response()->json(['message' => 'Missing webhook signature.'], 401);
+            return response()->json(['message' => 'Missing webhook signature.', 'code' => ErrorCode::WebhookSignatureMissing->value], 401);
         }
 
         $expected = base64_encode(hash_hmac('sha256', $request->getContent(), $token, true));
 
         if (! hash_equals($expected, $signature)) {
-            return response()->json(['message' => 'Invalid webhook signature.'], 401);
+            return response()->json(['message' => 'Invalid webhook signature.', 'code' => ErrorCode::WebhookSignatureInvalid->value], 401);
         }
 
         return $next($request);

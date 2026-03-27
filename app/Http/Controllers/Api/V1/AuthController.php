@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Enums\ErrorCode;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Resources\UserResource;
@@ -18,6 +19,7 @@ class AuthController extends Controller
         if (! Auth::attempt($request->only('email', 'password'))) {
             return response()->json([
                 'message' => 'De inloggegevens zijn onjuist.',
+                'code' => ErrorCode::InvalidCredentials->value,
             ], 401);
         }
 
@@ -31,6 +33,7 @@ class AuthController extends Controller
 
             return response()->json([
                 'message' => 'Uw account is gedeactiveerd.',
+                'code' => ErrorCode::AccountDeactivated->value,
             ], 403);
         }
 

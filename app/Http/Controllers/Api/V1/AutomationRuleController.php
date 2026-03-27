@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Enums\ErrorCode;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Automation\StoreAutomationRuleRequest;
 use App\Http\Requests\Automation\UpdateAutomationRuleRequest;
@@ -33,7 +34,7 @@ class AutomationRuleController extends Controller
                 ->exists();
 
             if (! $inboxExists) {
-                return response()->json(['message' => 'De opgegeven inbox behoort niet tot deze organisatie.'], 422);
+                return response()->json(['message' => 'De opgegeven inbox behoort niet tot deze organisatie.', 'code' => ErrorCode::InboxNotInOrg->value], 422);
             }
 
             $query->where('inbox_id', $inboxId);
