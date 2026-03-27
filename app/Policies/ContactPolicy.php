@@ -29,11 +29,11 @@ class ContactPolicy
 
     public function delete(User $user, Contact $contact): bool
     {
-        return true;
+        return false;
     }
 
     public function restore(User $user, Contact $contact): bool
     {
-        return true;
+        return false;
     }
 }

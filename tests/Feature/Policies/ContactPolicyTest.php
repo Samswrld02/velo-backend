@@ -32,8 +32,32 @@ test('update is allowed for any org member', function () {
     expect($this->user->can('update', $contact))->toBeTrue();
 });
 
-test('delete is allowed for any org member', function () {
+test('delete is denied for regular users', function () {
     $contact = Contact::factory()->create(['organization_id' => $this->org->id]);
 
-    expect($this->user->can('delete', $contact))->toBeTrue();
+    expect($this->user->can('delete', $contact))->toBeFalse();
+});
+
+test('restore is denied for regular users', function () {
+    $contact = Contact::factory()->create(['organization_id' => $this->org->id]);
+
+    expect($this->user->can('restore', $contact))->toBeFalse();
+});
+
+test('admin can delete contacts', function () {
+    $admin = User::factory()->create();
+    UserRole::create(['user_id' => $admin->id, 'role' => AppRole::Admin]);
+
+    $contact = Contact::factory()->create(['organization_id' => $this->org->id]);
+
+    expect($admin->can('delete', $contact))->toBeTrue();
+});
+
+test('admin can restore contacts', function () {
+    $admin = User::factory()->create();
+    UserRole::create(['user_id' => $admin->id, 'role' => AppRole::Admin]);
+
+    $contact = Contact::factory()->create(['organization_id' => $this->org->id]);
+
+    expect($admin->can('restore', $contact))->toBeTrue();
 });

@@ -19,16 +19,16 @@ class CrmPipelinePolicy
 
     public function create(User $user): bool
     {
-        return true;
+        return false;
     }
 
     public function update(User $user, CrmPipeline $pipeline): bool
     {
-        return true;
+        return false;
     }
 
     public function delete(User $user, CrmPipeline $pipeline): bool
     {
-        return true;
+        return false;
     }
 }
