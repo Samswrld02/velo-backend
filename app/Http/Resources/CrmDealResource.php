@@ -39,6 +39,12 @@ class CrmDealResource extends JsonResource
 
     private function computeDaysSinceActivity(): ?int
     {
+        if ($this->relationLoaded('stage') && $this->stage) {
+            if ($this->stage->is_won || $this->stage->is_lost) {
+                return null;
+            }
+        }
+
         if (! $this->stage_changed_at) {
             return null;
         }

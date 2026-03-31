@@ -44,20 +44,27 @@ class CheckDealRotJob implements ShouldQueue
                 ->where('rotting_days', '>', 0)
                 ->whereHas('stage', fn ($q) => $q->where('is_won', false)->where('is_lost', false))
                 ->chunkById(100, function ($deals) use (&$processed): void {
-                    foreach ($deals as $deal) {
+                    $rottingDeals = $deals->filter(
+                        fn ($deal) => $deal->stage_changed_at->diffInDays(now()) >= $deal->rotting_days
+                    );
+
+                    if ($rottingDeals->isEmpty()) {
+                        return;
+                    }
+
+                    // Batch deduplication: fetch recent deal_rot notifications for all candidates in one query
+                    $recentNotifications = Notification::where('type', 'deal_rot')
+                        ->whereIn('crm_deal_id', $rottingDeals->pluck('id'))
+                        ->where('created_at', '>=', now()->subDays($rottingDeals->min('rotting_days')))
+                        ->get(['crm_deal_id', 'created_at'])
+                        ->groupBy('crm_deal_id');
+
+                    foreach ($rottingDeals as $deal) {
                         $daysSinceActivity = (int) $deal->stage_changed_at->diffInDays(now());
 
-                        if ($daysSinceActivity < $deal->rotting_days) {
-                            continue;
-                        }
-
-                        // Deduplicate: skip if a deal_rot notification already exists for this deal today
-                        $alreadyNotified = Notification::where('crm_deal_id', $deal->id)
-                            ->where('type', 'deal_rot')
-                            ->where('created_at', '>=', now()->startOfDay())
-                            ->exists();
-
-                        if ($alreadyNotified) {
+                        // Skip if a notification was already sent within the deal's rotting window
+                        $existing = $recentNotifications->get($deal->id);
+                        if ($existing && $existing->contains(fn ($n) => $n->created_at->gte(now()->subDays($deal->rotting_days)))) {
                             continue;
                         }
 
@@ -65,7 +72,7 @@ class CheckDealRotJob implements ShouldQueue
                             'crm_deal_id' => $deal->id,
                             'user_id' => $deal->owner_id,
                             'type' => 'deal_rot',
-                            'subject' => $deal->title,
+                            'subject' => sprintf("Deal '%s' has gone cold — no activity in %d days.", $deal->title, $daysSinceActivity),
                             'customer_name' => $deal->contact?->name,
                         ]);
 

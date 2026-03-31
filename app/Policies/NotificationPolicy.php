@@ -15,27 +15,27 @@ class NotificationPolicy
 
     public function view(User $user, Notification $notification): bool
     {
-        return $this->hasInboxAccess($user, $notification->inbox_id);
+        return $this->hasAccess($user, $notification);
     }
 
     public function update(User $user, Notification $notification): bool
     {
-        return $this->hasInboxAccess($user, $notification->inbox_id);
+        return $this->hasAccess($user, $notification);
     }
 
     public function delete(User $user, Notification $notification): bool
     {
-        return $this->hasInboxAccess($user, $notification->inbox_id);
+        return $this->hasAccess($user, $notification);
     }
 
-    private function hasInboxAccess(User $user, ?string $inboxId): bool
+    private function hasAccess(User $user, Notification $notification): bool
     {
-        if (! $inboxId) {
-            return false;
+        if ($notification->inbox_id) {
+            return InboxUser::where('inbox_id', $notification->inbox_id)
+                ->where('user_id', $user->id)
+                ->exists();
         }
 
-        return InboxUser::where('inbox_id', $inboxId)
-            ->where('user_id', $user->id)
-            ->exists();
+        return $notification->user_id === $user->id;
     }
 }

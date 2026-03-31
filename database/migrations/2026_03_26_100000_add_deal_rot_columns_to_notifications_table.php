@@ -23,7 +23,7 @@ return new class extends Migration
             $table->foreign('ticket_id')->references('id')->on('tickets')->onDelete('cascade');
 
             // New columns for deal-rot notifications
-            $table->foreignUuid('crm_deal_id')->nullable()->after('ticket_id')->constrained('crm_deals')->onDelete('cascade');
+            $table->foreignUuid('crm_deal_id')->nullable()->after('ticket_id')->constrained('crm_deals')->nullOnDelete();
             $table->foreignUuid('user_id')->nullable()->after('crm_deal_id')->constrained()->onDelete('cascade');
 
             $table->index('user_id', 'idx_notifications_user_id');

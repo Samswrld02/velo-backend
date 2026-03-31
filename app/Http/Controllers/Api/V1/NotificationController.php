@@ -21,17 +21,21 @@ class NotificationController extends Controller
         $inboxIds = $this->accessibleInboxIds($request);
         $userId = $request->user()->id;
 
-        $notifications = Notification::where(function ($q) use ($inboxIds, $userId) {
+        $orgId = app('current_organization_id');
+
+        $notifications = Notification::where(function ($q) use ($inboxIds, $userId, $orgId) {
             $q->whereIn('inbox_id', $inboxIds)
-                ->orWhere('user_id', $userId);
+                ->orWhere(fn ($sub) => $sub->where('user_id', $userId)
+                    ->whereHas('crmDeal', fn ($d) => $d->withoutGlobalScopes()->where('organization_id', $orgId)));
         })
             ->orderByDesc('created_at')
             ->limit(50)
             ->get();
 
-        $unreadCount = Notification::where(function ($q) use ($inboxIds, $userId) {
+        $unreadCount = Notification::where(function ($q) use ($inboxIds, $userId, $orgId) {
             $q->whereIn('inbox_id', $inboxIds)
-                ->orWhere('user_id', $userId);
+                ->orWhere(fn ($sub) => $sub->where('user_id', $userId)
+                    ->whereHas('crmDeal', fn ($d) => $d->withoutGlobalScopes()->where('organization_id', $orgId)));
         })
             ->where('is_read', false)
             ->count();
@@ -60,9 +64,12 @@ class NotificationController extends Controller
         $inboxIds = $this->accessibleInboxIds($request);
         $userId = $request->user()->id;
 
-        Notification::where(function ($q) use ($inboxIds, $userId) {
+        $orgId = app('current_organization_id');
+
+        Notification::where(function ($q) use ($inboxIds, $userId, $orgId) {
             $q->whereIn('inbox_id', $inboxIds)
-                ->orWhere('user_id', $userId);
+                ->orWhere(fn ($sub) => $sub->where('user_id', $userId)
+                    ->whereHas('crmDeal', fn ($d) => $d->withoutGlobalScopes()->where('organization_id', $orgId)));
         })
             ->where('is_read', false)
             ->update(['is_read' => true]);

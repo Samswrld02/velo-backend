@@ -65,3 +65,33 @@ test('is_rotting is false for deal in won stage', function () {
 
     expect($resource['is_rotting'])->toBeFalse();
 });
+
+test('days_since_activity returns null for deal in won stage', function () {
+    $stage = CrmPipelineStage::factory()->won()->create();
+
+    $deal = CrmDeal::factory()->create([
+        'stage_id' => $stage->id,
+        'stage_changed_at' => now()->subDays(20),
+        'rotting_days' => 14,
+    ]);
+    $deal->load('stage');
+
+    $resource = (new CrmDealResource($deal))->toArray(new Request);
+
+    expect($resource['days_since_activity'])->toBeNull();
+});
+
+test('days_since_activity returns null for deal in lost stage', function () {
+    $stage = CrmPipelineStage::factory()->lost()->create();
+
+    $deal = CrmDeal::factory()->create([
+        'stage_id' => $stage->id,
+        'stage_changed_at' => now()->subDays(15),
+        'rotting_days' => 14,
+    ]);
+    $deal->load('stage');
+
+    $resource = (new CrmDealResource($deal))->toArray(new Request);
+
+    expect($resource['days_since_activity'])->toBeNull();
+});
