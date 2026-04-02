@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\AppRole;
+use App\Jobs\ExchangeGmailOAuthJob;
 use App\Models\Inbox;
 use App\Models\OAuthRedirectWhitelist;
 use App\Models\Organization;
@@ -346,6 +347,19 @@ test('refreshTokenIfNeeded throws on google api error', function () {
 
     expect(fn () => $service->refreshTokenIfNeeded($inbox))
         ->toThrow(RuntimeException::class, 'Gmail token-vernieuwing mislukt');
+});
+
+// --- Job Safety Properties ---
+
+test('ExchangeGmailOAuthJob has tries=1 and timeout=30', function () {
+    $job = new ExchangeGmailOAuthJob(
+        inboxId: '00000000-0000-0000-0000-000000000000',
+        code: 'some-code',
+        redirectUri: 'http://localhost:5173/gmail-callback',
+    );
+
+    expect($job->tries)->toBe(1);
+    expect($job->timeout)->toBe(30);
 });
 
 // --- Request Validation ---

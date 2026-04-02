@@ -13,6 +13,10 @@ class ExchangeGmailOAuthJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable;
 
+    public int $tries = 1;
+
+    public int $timeout = 30;
+
     public function __construct(
         public readonly string $inboxId,
         public readonly string $code,
