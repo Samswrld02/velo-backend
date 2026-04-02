@@ -10,6 +10,7 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Support\Facades\Log;
 
 class CheckSlaDeadlinesJob implements ShouldQueue
 {
@@ -17,7 +18,22 @@ class CheckSlaDeadlinesJob implements ShouldQueue
 
     public int $timeout = 300;
 
-    public int $tries = 1;
+    public int $tries = 3;
+
+    /**
+     * @return array<int, int>
+     */
+    public function backoff(): array
+    {
+        return [30, 60];
+    }
+
+    public function failed(\Throwable $exception): void
+    {
+        Log::critical('CheckSlaDeadlinesJob permanently failed', [
+            'error' => $exception->getMessage(),
+        ]);
+    }
 
     public function handle(): void
     {
