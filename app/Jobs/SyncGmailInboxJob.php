@@ -29,6 +29,10 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
+/**
+ * @property string $connection
+ * @property string $queue
+ */
 class SyncGmailInboxJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable;
@@ -46,7 +50,7 @@ class SyncGmailInboxJob implements ShouldQueue
 
     public function failed(\Throwable $exception): void
     {
-        Log::critical('SyncGmailInboxJob permanently failed', [
+        Log::channel('gmail')->critical('SyncGmailInboxJob permanently failed', [
             'inbox_id' => $this->inboxId,
             'error' => $exception->getMessage(),
         ]);
@@ -60,11 +64,22 @@ class SyncGmailInboxJob implements ShouldQueue
             ->when($this->inboxId, fn ($q) => $q->where('id', $this->inboxId))
             ->get();
 
+        Log::channel('gmail')->info('SyncGmailInboxJob gestart', [
+            'inbox_id' => $this->inboxId,
+            'inbox_count' => $inboxes->count(),
+        ]);
+
         foreach ($inboxes as $inbox) {
             try {
-                $this->syncInbox($inbox, $gmailService, $blockPatternService, $slaService);
+                $count = $this->syncInbox($inbox, $gmailService, $blockPatternService, $slaService);
+                Log::channel('gmail')->info("Inbox {$inbox->id} ({$inbox->email_address}) sync voltooid", [
+                    'processed' => $count,
+                ]);
             } catch (\Throwable $e) {
-                Log::error("Gmail sync mislukt voor inbox {$inbox->id}: ".$e->getMessage());
+                Log::channel('gmail')->error("Gmail sync mislukt voor inbox {$inbox->id}: ".$e->getMessage(), [
+                    'exception' => $e::class,
+                    'trace' => $e->getTraceAsString(),
+                ]);
             }
         }
     }
@@ -74,7 +89,7 @@ class SyncGmailInboxJob implements ShouldQueue
         $credentials = $inbox->gmail_credentials;
 
         if (! is_array($credentials) || empty($credentials['access_token'])) {
-            Log::warning("Gmail sync overgeslagen voor inbox {$inbox->id}: geen credentials.");
+            Log::channel('gmail')->warning("Gmail sync overgeslagen voor inbox {$inbox->id}: geen credentials.");
 
             return 0;
         }
@@ -105,17 +120,21 @@ class SyncGmailInboxJob implements ShouldQueue
                     }
                 }
             } else {
-                Log::info("Gmail history expired for inbox {$inbox->id}, falling back to full backfill.");
+                Log::channel('gmail')->info("Gmail history expired for inbox {$inbox->id}, falling back to full backfill.");
             }
         }
 
         if (! $usedIncremental) {
             // Full 7-day backfill (initial sync or expired historyId)
+            Log::channel('gmail')->info("Inbox {$inbox->id}: volledige backfill gestart (7 dagen)");
             $afterMs = now()->subDays(7)->getTimestampMs();
             $result = $gmailService->fetchMessages($accessToken, $afterMs);
             $messages = $result['messages'];
             $newHistoryId = $result['historyId'];
         }
+
+        $syncType = $usedIncremental ? 'incrementeel' : 'backfill';
+        Log::channel('gmail')->info("Inbox {$inbox->id}: {$syncType} sync, ".count($messages).' berichten opgehaald');
 
         $processedCount = 0;
         $failedTimestamps = [];
@@ -126,7 +145,7 @@ class SyncGmailInboxJob implements ShouldQueue
                     $processedCount++;
                 }
             } catch (\Throwable $e) {
-                Log::error("Gmail bericht verwerking mislukt: {$message['id']}", [
+                Log::channel('gmail')->error("Gmail bericht verwerking mislukt: {$message['id']}", [
                     'inbox_id' => $inbox->id,
                     'error' => $e->getMessage(),
                 ]);
@@ -148,7 +167,7 @@ class SyncGmailInboxJob implements ShouldQueue
             $floor = now()->subHours(24);
             $newSyncedAt = $regressTo->greaterThan($floor) ? $regressTo : $floor;
 
-            Log::warning('SyncGmailInboxJob: regressing last_synced_at due to failed messages', [
+            Log::channel('gmail')->warning('SyncGmailInboxJob: regressing last_synced_at due to failed messages', [
                 'inbox_id' => $inbox->id,
                 'failed_count' => count($failedTimestamps),
                 'regressed_to' => $newSyncedAt->toIso8601String(),
@@ -184,7 +203,7 @@ class SyncGmailInboxJob implements ShouldQueue
             ]);
 
         if (! $response->successful()) {
-            Log::warning("Gmail bericht ophalen mislukt: {$messageId}", [
+            Log::channel('gmail')->warning("Gmail bericht ophalen mislukt: {$messageId}", [
                 'status' => $response->status(),
             ]);
 
@@ -423,7 +442,7 @@ class SyncGmailInboxJob implements ShouldQueue
 
             app(TrelloService::class)->createCard($trelloToken, $command->trello_list_id, $cardTitle, $cardDesc);
         } catch (\Throwable $e) {
-            Log::warning("Trello kaart aanmaken mislukt voor ticket {$ticket->id}: ".$e->getMessage());
+            Log::channel('gmail')->warning("Trello kaart aanmaken mislukt voor ticket {$ticket->id}: ".$e->getMessage());
         }
     }
 }

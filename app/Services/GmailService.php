@@ -89,6 +89,8 @@ class GmailService
             // Sync the caller's model instance
             $inbox->gmail_credentials = $updatedCredentials;
 
+            Log::channel('gmail')->info("Token vernieuwd voor inbox {$inbox->id}");
+
             return $tokens['access_token'];
         });
     }
@@ -237,7 +239,7 @@ class GmailService
             ]);
 
         if (! $response->successful()) {
-            Log::warning("Gmail bericht ophalen mislukt: {$messageId}", [
+            Log::channel('gmail')->warning("Gmail bericht ophalen mislukt: {$messageId}", [
                 'status' => $response->status(),
             ]);
 
@@ -358,7 +360,7 @@ class GmailService
             ->get(self::GMAIL_API_BASE."/messages/{$messageId}/attachments/{$attachmentId}");
 
         if (! $response->successful()) {
-            Log::warning("Gmail bijlage ophalen mislukt: {$attachmentId}", [
+            Log::channel('gmail')->warning("Gmail bijlage ophalen mislukt: {$attachmentId}", [
                 'messageId' => $messageId,
             ]);
 
