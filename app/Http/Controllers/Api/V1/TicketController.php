@@ -63,6 +63,7 @@ class TicketController extends Controller
                 'priority',
                 'status',
                 'subject',
+                'sla_deadline',
             )
             ->defaultSort('-created_at')
             ->with(['requester', 'assignees', 'inbox'])
