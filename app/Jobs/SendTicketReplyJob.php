@@ -11,10 +11,18 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Support\Facades\Log;
 
 class SendTicketReplyJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable;
+
+    public int $timeout = 120;
+
+    public int $tries = 3;
+
+    /** @var int[] */
+    public array $backoff = [30, 60];
 
     public function __construct(
         public readonly string $messageId,
@@ -31,6 +39,10 @@ class SendTicketReplyJob implements ShouldQueue
         ])->find($this->messageId);
 
         if (! $message) {
+            return;
+        }
+
+        if ($message->gmail_message_id !== null) {
             return;
         }
 
@@ -85,7 +97,7 @@ class SendTicketReplyJob implements ShouldQueue
                 );
             }
 
-            $gmailService->sendEmail(
+            $result = $gmailService->sendEmail(
                 $accessToken,
                 $from,
                 $contact->email,
@@ -94,13 +106,26 @@ class SendTicketReplyJob implements ShouldQueue
                 $ticket->gmail_thread_id,
                 $inReplyTo,
             );
+
+            $message->update(['gmail_message_id' => $result['id'] ?? null]);
         } else {
-            $postmarkService->sendEmail($from, $contact->email, $subject, $bodyHtml);
+            $result = $postmarkService->sendEmail($from, $contact->email, $subject, $bodyHtml);
+
+            $message->update(['gmail_message_id' => $result['MessageID'] ?? null]);
         }
 
         SendDiscordLogJob::dispatch($inbox->id, $ticket->id, 'reply_sent', [
             'recipientEmail' => $contact->email,
             'recipientName' => $contact->name,
+        ]);
+    }
+
+    public function failed(\Throwable $exception): void
+    {
+        Log::critical('SendTicketReplyJob definitief mislukt', [
+            'message_id' => $this->messageId,
+            'organization_id' => $this->organizationId,
+            'error' => $exception->getMessage(),
         ]);
     }
 }

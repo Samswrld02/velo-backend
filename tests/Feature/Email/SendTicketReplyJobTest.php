@@ -17,6 +17,7 @@ use App\Services\TemplateVariableService;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 beforeEach(function (): void {
     Http::fake(['*' => Http::response(['ok' => true])]);
@@ -292,9 +293,98 @@ it('falls back to generated subject when default template is deleted', function 
     });
 });
 
-it('sends two emails when dispatched twice', function (): void {
-    runJob($this->message, $this->organization->id);
+it('skips sending if message was already delivered', function (): void {
+    DB::table('ticket_messages')
+        ->where('id', $this->message->id)
+        ->update(['gmail_message_id' => 'already-sent-id']);
+
+    $this->message->refresh();
     runJob($this->message, $this->organization->id);
 
-    Http::assertSentCount(2);
+    Http::assertNothingSent();
+    Bus::assertNotDispatched(SendDiscordLogJob::class);
+});
+
+it('does not send twice when dispatched twice', function (): void {
+    $callCount = 0;
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldReceive('sendEmail')
+        ->andReturnUsing(function () use (&$callCount) {
+            $callCount++;
+
+            return ['MessageID' => 'pm-dedup-id', 'ErrorCode' => 0, 'Message' => 'OK'];
+        });
+
+    $job1 = new SendTicketReplyJob($this->message->id, $this->organization->id);
+    $job1->handle(app(GmailService::class), $postmarkService, app(TemplateVariableService::class));
+
+    $job2 = new SendTicketReplyJob($this->message->id, $this->organization->id);
+    $job2->handle(app(GmailService::class), $postmarkService, app(TemplateVariableService::class));
+
+    expect($callCount)->toBe(1);
+});
+
+it('has correct timeout tries and backoff properties', function (): void {
+    $job = new SendTicketReplyJob($this->message->id, $this->organization->id);
+
+    expect($job->timeout)->toBe(120)
+        ->and($job->tries)->toBe(3)
+        ->and($job->backoff)->toBe([30, 60]);
+});
+
+it('writes back gmail message id after Postmark send', function (): void {
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldReceive('sendEmail')
+        ->andReturn(['MessageID' => 'pm-msg-id-123', 'To' => 'jan@example.com', 'SubmittedAt' => now()->toIso8601String(), 'ErrorCode' => 0, 'Message' => 'OK']);
+
+    (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        app(GmailService::class),
+        $postmarkService,
+        app(TemplateVariableService::class),
+    );
+
+    expect($this->message->fresh()->gmail_message_id)->toBe('pm-msg-id-123');
+});
+
+it('writes back gmail message id after Gmail send', function (): void {
+    $this->inbox->update([
+        'connection_type' => 'gmail',
+        'gmail_credentials' => [
+            'access_token' => 'test-token',
+            'refresh_token' => 'test-refresh',
+            'expires_at' => now()->addHour()->getTimestampMs(),
+            'connected' => true,
+            'client_id' => 'test-client-id',
+            'client_secret' => 'test-client-secret',
+        ],
+    ]);
+
+    $gmailService = Mockery::mock(GmailService::class);
+    $gmailService->shouldReceive('refreshTokenIfNeeded')->andReturn('test-token');
+    $gmailService->shouldReceive('sendEmail')
+        ->andReturn(['id' => 'gmail-sent-id', 'threadId' => 'thread-xyz', 'labelIds' => ['SENT']]);
+
+    (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        $gmailService,
+        app(PostmarkService::class),
+        app(TemplateVariableService::class),
+    );
+
+    expect($this->message->fresh()->gmail_message_id)->toBe('gmail-sent-id');
+});
+
+it('logs critical when job permanently fails', function (): void {
+    Log::spy();
+
+    $job = new SendTicketReplyJob($this->message->id, $this->organization->id);
+    $job->failed(new RuntimeException('API timeout'));
+
+    Log::shouldHaveReceived('critical')
+        ->withArgs(function (string $message, array $context) {
+            return $message === 'SendTicketReplyJob definitief mislukt'
+                && $context['message_id'] === $this->message->id
+                && $context['organization_id'] === $this->organization->id
+                && $context['error'] === 'API timeout';
+        })
+        ->once();
 });
