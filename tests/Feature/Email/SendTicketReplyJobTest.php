@@ -144,6 +144,19 @@ it('prefers reply_from_email over email_address', function (): void {
     Http::assertSent(fn ($request) => $request->data()['From'] === 'reply@custom.com');
 });
 
+it('falls back to config mail from address when inbox has no email configured', function (): void {
+    config(['mail.from.address' => 'noreply@mycompany.com']);
+
+    $this->inbox->update([
+        'reply_from_email' => null,
+        'email_address' => '',
+    ]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(fn ($request) => $request->data()['From'] === 'noreply@mycompany.com');
+});
+
 it('returns early when message does not exist', function (): void {
     Http::fake();
 

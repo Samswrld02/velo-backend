@@ -79,7 +79,7 @@ class SendTicketReplyJob implements ShouldQueue
             }
         }
 
-        $from = $inbox->reply_from_email ?: $inbox->email_address ?: 'noreply@example.com';
+        $from = $inbox->reply_from_email ?: $inbox->email_address ?: config('mail.from.address');
 
         if ($inbox->connection_type === 'gmail' && ! empty($inbox->gmail_credentials['connected'])) {
             $accessToken = $gmailService->refreshTokenIfNeeded($inbox);
