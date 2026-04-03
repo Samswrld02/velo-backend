@@ -40,6 +40,7 @@ class ExecuteAutomationRulesJob implements ShouldQueue
         $rules = InboxAutomationRule::where('inbox_id', $this->inboxId)
             ->where('event_type', $this->eventType)
             ->where('is_active', true)
+            ->with(['actions' => fn ($q) => $q->orderBy('order_index')])
             ->get();
 
         if ($rules->isEmpty()) {
@@ -47,7 +48,7 @@ class ExecuteAutomationRulesJob implements ShouldQueue
         }
 
         foreach ($rules as $rule) {
-            $actions = $rule->actions()->orderBy('order_index')->get();
+            $actions = $rule->actions;
 
             foreach ($actions as $action) {
                 try {
