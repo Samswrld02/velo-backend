@@ -46,6 +46,13 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         ->middleware('throttle:login')
         ->name('auth.login');
 
+    // Password reset
+    Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])
+        ->middleware('throttle:forgot-password')
+        ->name('auth.forgot-password');
+    Route::post('/reset-password', [AuthController::class, 'resetPassword'])
+        ->name('auth.reset-password');
+
     // Public webhook — no Sanctum auth, verified by Postmark webhook token (BE-17)
     Route::post('/webhooks/postmark/inbound', [PostmarkInboundController::class, 'handle'])
         ->middleware([VerifyPostmarkWebhookSignature::class, 'throttle:60,1'])
