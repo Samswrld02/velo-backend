@@ -8,6 +8,7 @@ use App\Jobs\SendSlaWarningEmailJob;
 use App\Models\Notification;
 use App\Models\Ticket;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 
 beforeEach(function () {
@@ -271,6 +272,37 @@ test('skips warning for already breached tickets', function () {
 
     expect(Notification::count())->toBe(0);
     Queue::assertNothingPushed();
+});
+
+// --- Retry & Failure Visibility Tests ---
+
+test('tries is set to 3', function () {
+    $job = new CheckSlaDeadlinesJob;
+
+    expect($job->tries)->toBe(3);
+});
+
+test('backoff returns array of retry delays', function () {
+    $job = new CheckSlaDeadlinesJob;
+    $backoff = $job->backoff();
+
+    expect($backoff)->toBeArray()
+        ->and($backoff)->toHaveCount(2)
+        ->and($backoff[0])->toBe(30)
+        ->and($backoff[1])->toBe(60);
+});
+
+test('failed method logs critical message', function () {
+    Log::spy();
+
+    $job = new CheckSlaDeadlinesJob;
+    $job->failed(new RuntimeException('DB connection timeout'));
+
+    Log::shouldHaveReceived('critical')
+        ->once()
+        ->with('CheckSlaDeadlinesJob permanently failed', Mockery::on(function ($context) {
+            return $context['error'] === 'DB connection timeout';
+        }));
 });
 
 test('warning idempotency — running twice does not double-warn', function () {
