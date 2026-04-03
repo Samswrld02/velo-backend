@@ -20,7 +20,9 @@ class SavedViewResource extends JsonResource
             'name' => $this->name,
             'filter_config' => $this->filter_config,
             'is_default' => $this->is_default,
+            'is_shared' => $this->is_shared,
             'default_inbox_id' => $this->default_inbox_id,
+            'creator_name' => $this->whenLoaded('user', fn () => $this->user->name),
             'created_at' => $this->created_at->toISOString(),
             'updated_at' => $this->updated_at->toISOString(),
         ];

@@ -21,6 +21,7 @@ class SavedView extends Model
         'name',
         'filter_config',
         'is_default',
+        'is_shared',
         'default_inbox_id',
     ];
 
@@ -32,6 +33,7 @@ class SavedView extends Model
         return [
             'filter_config' => 'array',
             'is_default' => 'boolean',
+            'is_shared' => 'boolean',
         ];
     }
 

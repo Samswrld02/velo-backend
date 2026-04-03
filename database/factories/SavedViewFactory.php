@@ -23,8 +23,16 @@ class SavedViewFactory extends Factory
             'name' => fake()->words(3, true),
             'filter_config' => ['status' => ['new']],
             'is_default' => false,
+            'is_shared' => false,
             'default_inbox_id' => null,
         ];
+    }
+
+    public function shared(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'is_shared' => true,
+        ]);
     }
 
     public function default(?string $inboxId = null): static

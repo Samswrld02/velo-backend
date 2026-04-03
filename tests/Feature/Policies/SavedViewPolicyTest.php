@@ -80,6 +80,37 @@ test('delete is denied for non-owner', function () {
     expect($this->user->can('delete', $view))->toBeFalse();
 });
 
+test('view is allowed for non-owner when view is shared', function () {
+    $otherUser = User::factory()->create();
+
+    $view = SavedView::factory()->shared()->create([
+        'organization_id' => $this->org->id,
+        'user_id' => $otherUser->id,
+    ]);
+
+    expect($this->user->can('view', $view))->toBeTrue();
+});
+
+test('share is allowed for the owner', function () {
+    $view = SavedView::factory()->create([
+        'organization_id' => $this->org->id,
+        'user_id' => $this->user->id,
+    ]);
+
+    expect($this->user->can('share', $view))->toBeTrue();
+});
+
+test('share is denied for non-owner', function () {
+    $otherUser = User::factory()->create();
+
+    $view = SavedView::factory()->create([
+        'organization_id' => $this->org->id,
+        'user_id' => $otherUser->id,
+    ]);
+
+    expect($this->user->can('share', $view))->toBeFalse();
+});
+
 test('admin bypasses all saved view policy checks', function () {
     $admin = User::factory()->create();
     UserRole::create(['user_id' => $admin->id, 'role' => AppRole::Admin]);
