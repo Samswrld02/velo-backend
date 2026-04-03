@@ -43,6 +43,15 @@ class SendTicketReplyJob implements ShouldQueue
             return;
         }
 
+        $ticket = $message->ticket;
+        $inbox = $ticket->inbox;
+        $organization = $ticket->organization;
+        $contact = $ticket->requester;
+
+        if (! $contact?->email) {
+            return;
+        }
+
         // Atomic check-and-mark: prevent duplicate sends on job retry
         $shouldProceed = DB::transaction(function () use ($message): bool {
             /** @var TicketMessage|null $locked */
@@ -65,15 +74,6 @@ class SendTicketReplyJob implements ShouldQueue
         });
 
         if (! $shouldProceed) {
-            return;
-        }
-
-        $ticket = $message->ticket;
-        $inbox = $ticket->inbox;
-        $organization = $ticket->organization;
-        $contact = $ticket->requester;
-
-        if (! $contact?->email) {
             return;
         }
 
@@ -103,6 +103,8 @@ class SendTicketReplyJob implements ShouldQueue
 
         $from = $inbox->reply_from_email ?: $inbox->email_address ?: config('mail.from.address');
 
+        $providerMessageId = null;
+
         try {
             if ($inbox->connection_type === 'gmail' && ! empty($inbox->gmail_credentials['connected'])) {
                 $accessToken = $gmailService->refreshTokenIfNeeded($inbox);
@@ -130,11 +132,11 @@ class SendTicketReplyJob implements ShouldQueue
                     $inReplyTo,
                 );
 
-                $message->update(['gmail_message_id' => $result['id'] ?? null]);
+                $providerMessageId = $result['id'] ?? null;
             } else {
                 $result = $postmarkService->sendEmail($from, $contact->email, $subject, $bodyHtml);
 
-                $message->update(['gmail_message_id' => $result['MessageID'] ?? null]);
+                $providerMessageId = $result['MessageID'] ?? null;
             }
         } catch (\Throwable $e) {
             // Reset sentinel so the next retry can call the provider again.
@@ -146,6 +148,11 @@ class SendTicketReplyJob implements ShouldQueue
 
             throw $e;
         }
+
+        // Write back provider message ID outside the try/catch. If this update
+        // fails after a successful send, the sentinel remains set, preventing
+        // duplicate delivery on retry.
+        $message->update(['gmail_message_id' => $providerMessageId]);
 
         SendDiscordLogJob::dispatch($inbox->id, $ticket->id, 'reply_sent', [
             'recipientEmail' => $contact->email,
