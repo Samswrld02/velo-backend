@@ -13,6 +13,7 @@ use App\Models\Inbox;
 use App\Models\InboxAutomationRule;
 use App\Models\Notification;
 use App\Models\Organization;
+use App\Models\SavedView;
 use App\Models\SlaPolicy;
 use App\Models\Ticket;
 use App\Models\TicketTag;
@@ -29,6 +30,7 @@ use App\Policies\EmailTemplatePolicy;
 use App\Policies\InboxPolicy;
 use App\Policies\NotificationPolicy;
 use App\Policies\OrganizationPolicy;
+use App\Policies\SavedViewPolicy;
 use App\Policies\SlaPolicyPolicy;
 use App\Policies\TicketPolicy;
 use App\Policies\TicketTagPolicy;
@@ -105,6 +107,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(EmailBlockPattern::class, EmailBlockPatternPolicy::class);
         Gate::policy(EmailTemplate::class, EmailTemplatePolicy::class);
         Gate::policy(InboxAutomationRule::class, AutomationRulePolicy::class);
+        Gate::policy(SavedView::class, SavedViewPolicy::class);
         Gate::policy(SlaPolicy::class, SlaPolicyPolicy::class);
     }
 }
