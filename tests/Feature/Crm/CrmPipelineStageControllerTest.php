@@ -81,7 +81,7 @@ test('show returns stage', function () {
         ->getJson("/api/v1/crm/pipelines/{$this->pipeline->id}/stages/{$stage->id}", $this->headers)
         ->assertOk()
         ->assertJsonPath('id', $stage->id)
-        ->assertJsonStructure(['id', 'pipeline_id', 'name', 'color', 'order_index', 'is_won', 'is_lost', 'created_at']);
+        ->assertJsonStructure(['id', 'pipeline_id', 'name', 'color', 'order_index', 'is_won', 'is_lost', 'created_at', 'updated_at']);
 });
 
 test('show returns 404 for stage from different pipeline', function () {
@@ -106,6 +106,18 @@ test('update modifies stage fields', function () {
         ->assertOk()
         ->assertJsonPath('name', 'Updated')
         ->assertJsonPath('color', '#aabbcc');
+});
+
+test('update populates updated_at timestamp', function () {
+    $stage = CrmPipelineStage::factory()->create(['pipeline_id' => $this->pipeline->id, 'name' => 'Original']);
+
+    $this->actingAs($this->user)
+        ->patchJson("/api/v1/crm/pipelines/{$this->pipeline->id}/stages/{$stage->id}", [
+            'name' => 'Changed',
+        ], $this->headers)
+        ->assertOk();
+
+    expect($stage->fresh()->updated_at)->not->toBeNull();
 });
 
 // --- Destroy ---

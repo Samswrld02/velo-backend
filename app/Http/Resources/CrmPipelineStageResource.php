@@ -21,6 +21,7 @@ class CrmPipelineStageResource extends JsonResource
             'is_won' => $this->is_won,
             'is_lost' => $this->is_lost,
             'created_at' => $this->created_at?->toISOString(),
+            'updated_at' => $this->updated_at?->toISOString(),
         ];
     }
 }

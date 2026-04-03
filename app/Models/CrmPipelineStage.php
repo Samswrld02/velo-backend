@@ -12,8 +12,6 @@ class CrmPipelineStage extends Model
 {
     use HasFactory, HasUuids;
 
-    public $timestamps = false;
-
     /**
      * @var list<string>
      */
@@ -26,15 +24,6 @@ class CrmPipelineStage extends Model
         'is_lost',
     ];
 
-    protected static function boot(): void
-    {
-        parent::boot();
-
-        static::creating(function (self $model): void {
-            $model->created_at ??= now();
-        });
-    }
-
     /**
      * @return array<string, string>
      */
@@ -43,7 +32,6 @@ class CrmPipelineStage extends Model
         return [
             'is_won' => 'boolean',
             'is_lost' => 'boolean',
-            'created_at' => 'datetime',
         ];
     }
 
