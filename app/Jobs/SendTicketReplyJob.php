@@ -11,6 +11,7 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class SendTicketReplyJob implements ShouldQueue
@@ -42,7 +43,28 @@ class SendTicketReplyJob implements ShouldQueue
             return;
         }
 
-        if ($message->gmail_message_id !== null) {
+        // Atomic check-and-mark: prevent duplicate sends on job retry
+        $shouldProceed = DB::transaction(function () use ($message): bool {
+            /** @var TicketMessage|null $locked */
+            $locked = TicketMessage::query()
+                ->where('id', $message->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($locked === null) {
+                return false;
+            }
+
+            if ($locked->gmail_message_id !== null || $locked->send_attempted_at !== null) {
+                return false;
+            }
+
+            $locked->update(['send_attempted_at' => now()]);
+
+            return true;
+        });
+
+        if (! $shouldProceed) {
             return;
         }
 
@@ -81,37 +103,48 @@ class SendTicketReplyJob implements ShouldQueue
 
         $from = $inbox->reply_from_email ?: $inbox->email_address ?: config('mail.from.address');
 
-        if ($inbox->connection_type === 'gmail' && ! empty($inbox->gmail_credentials['connected'])) {
-            $accessToken = $gmailService->refreshTokenIfNeeded($inbox);
+        try {
+            if ($inbox->connection_type === 'gmail' && ! empty($inbox->gmail_credentials['connected'])) {
+                $accessToken = $gmailService->refreshTokenIfNeeded($inbox);
 
-            $inReplyTo = null;
-            $lastGmailMessage = TicketMessage::where('ticket_id', $ticket->id)
-                ->whereNotNull('gmail_message_id')
-                ->latest('created_at')
-                ->first();
+                $inReplyTo = null;
+                $lastGmailMessage = TicketMessage::where('ticket_id', $ticket->id)
+                    ->whereNotNull('gmail_message_id')
+                    ->latest('created_at')
+                    ->first();
 
-            if ($lastGmailMessage?->gmail_message_id) {
-                $inReplyTo = $gmailService->fetchMessageIdHeader(
+                if ($lastGmailMessage?->gmail_message_id) {
+                    $inReplyTo = $gmailService->fetchMessageIdHeader(
+                        $accessToken,
+                        $lastGmailMessage->gmail_message_id,
+                    );
+                }
+
+                $result = $gmailService->sendEmail(
                     $accessToken,
-                    $lastGmailMessage->gmail_message_id,
+                    $from,
+                    $contact->email,
+                    $subject,
+                    $bodyHtml,
+                    $ticket->gmail_thread_id,
+                    $inReplyTo,
                 );
+
+                $message->update(['gmail_message_id' => $result['id'] ?? null]);
+            } else {
+                $result = $postmarkService->sendEmail($from, $contact->email, $subject, $bodyHtml);
+
+                $message->update(['gmail_message_id' => $result['MessageID'] ?? null]);
             }
+        } catch (\Throwable $e) {
+            // Reset sentinel so the next retry can call the provider again.
+            // Use query builder because $message's in-memory state is stale
+            // (send_attempted_at was set on a different model instance in the transaction).
+            TicketMessage::query()
+                ->where('id', $message->id)
+                ->update(['send_attempted_at' => null]);
 
-            $result = $gmailService->sendEmail(
-                $accessToken,
-                $from,
-                $contact->email,
-                $subject,
-                $bodyHtml,
-                $ticket->gmail_thread_id,
-                $inReplyTo,
-            );
-
-            $message->update(['gmail_message_id' => $result['id'] ?? null]);
-        } else {
-            $result = $postmarkService->sendEmail($from, $contact->email, $subject, $bodyHtml);
-
-            $message->update(['gmail_message_id' => $result['MessageID'] ?? null]);
+            throw $e;
         }
 
         SendDiscordLogJob::dispatch($inbox->id, $ticket->id, 'reply_sent', [
