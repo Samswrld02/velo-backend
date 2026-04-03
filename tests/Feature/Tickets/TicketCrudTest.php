@@ -77,7 +77,8 @@ test('store creates ticket and returns 201 with correct JSON shape', function ()
         ->assertJsonPath('channel', 'portal')
         ->assertJsonPath('tags', ['billing', 'urgent'])
         ->assertJsonPath('organization_id', $this->org->id)
-        ->assertJsonPath('created_by', $this->user->id);
+        ->assertJsonPath('created_by', $this->user->id)
+        ->assertJsonPath('ticket_number', 1);
 
     Event::assertDispatched(TicketUpdated::class, fn (TicketUpdated $e) => $e->action === 'created');
 });

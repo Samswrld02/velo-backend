@@ -17,6 +17,7 @@ use App\Models\SlaPolicy;
 use App\Models\Ticket;
 use App\Models\TicketTag;
 use App\Models\User;
+use App\Observers\OrganizationObserver;
 use App\Observers\TicketNumberObserver;
 use App\Policies\AutomationRulePolicy;
 use App\Policies\ContactPolicy;
@@ -59,6 +60,7 @@ class AppServiceProvider extends ServiceProvider
     {
         JsonResource::withoutWrapping();
 
+        Organization::observe(OrganizationObserver::class);
         Ticket::observe(TicketNumberObserver::class);
 
         RateLimiter::for('api', function (Request $request) {
