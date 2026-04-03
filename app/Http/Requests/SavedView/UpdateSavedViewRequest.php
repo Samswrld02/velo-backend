@@ -21,7 +21,7 @@ class UpdateSavedViewRequest extends FormRequest
 
         return [
             'name' => ['sometimes', 'string', 'max:255'],
-            'filter_config' => ['sometimes', 'array'],
+            'filter_config' => ['sometimes', 'array:inbox_id,status,priority,type,channel,assignee_id,tag,search'],
             'filter_config.inbox_id' => ['sometimes', 'nullable', 'uuid', Rule::exists('inboxes', 'id')->where('organization_id', $orgId)],
             'filter_config.status' => ['sometimes', 'nullable', 'array'],
             'filter_config.status.*' => ['string', Rule::in(['new', 'in_progress', 'on_hold', 'resolved', 'closed'])],

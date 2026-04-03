@@ -120,6 +120,19 @@ test('store rejects invalid priority values in filter_config', function () {
         ->assertJsonValidationErrors(['filter_config.priority.0']);
 });
 
+test('store rejects unknown filter_config keys', function () {
+    $this->actingAs($this->user)
+        ->postJson('/api/v1/saved-views', [
+            'name' => 'Unknown Keys',
+            'filter_config' => [
+                'status' => ['new'],
+                'arbitrary_key' => 'value',
+            ],
+        ], $this->headers)
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['filter_config']);
+});
+
 test('store accepts minimal filter_config', function () {
     $response = $this->actingAs($this->user)
         ->postJson('/api/v1/saved-views', [
@@ -194,7 +207,7 @@ test('show returns own saved view', function () {
         ->assertJsonPath('id', $view->id);
 });
 
-test('show returns 404 for other user view', function () {
+test('show returns 403 for other user view within same org', function () {
     $otherUser = User::factory()->create();
     $view = SavedView::factory()->create([
         'user_id' => $otherUser->id,

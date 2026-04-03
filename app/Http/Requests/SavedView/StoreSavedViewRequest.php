@@ -21,7 +21,7 @@ class StoreSavedViewRequest extends FormRequest
 
         return [
             'name' => ['required', 'string', 'max:255'],
-            'filter_config' => ['required', 'array'],
+            'filter_config' => ['required', 'array:inbox_id,status,priority,type,channel,assignee_id,tag,search'],
             'filter_config.inbox_id' => ['sometimes', 'nullable', 'uuid', Rule::exists('inboxes', 'id')->where('organization_id', $orgId)],
             'filter_config.status' => ['sometimes', 'nullable', 'array'],
             'filter_config.status.*' => ['string', Rule::in(['new', 'in_progress', 'on_hold', 'resolved', 'closed'])],
