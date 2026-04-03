@@ -12,6 +12,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 
 class TicketNotepadController extends Controller
 {
@@ -69,6 +70,10 @@ class TicketNotepadController extends Controller
         $validated = $request->validate([
             'content' => ['sometimes', 'nullable', 'string'],
             'order_index' => ['sometimes', 'integer', 'min:0'],
+            'language' => ['sometimes', 'nullable', Rule::in([
+                'javascript', 'typescript', 'python', 'html',
+                'css', 'json', 'sql', 'bash', 'plaintext',
+            ])],
         ]);
 
         $entry->update($validated);
