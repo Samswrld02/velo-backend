@@ -98,6 +98,49 @@ class SavedViewController extends Controller
     }
 
     /**
+     * Share a saved view with the team.
+     */
+    public function share(Request $request, SavedView $savedView): SavedViewResource
+    {
+        $this->ensureOrganizationScope($savedView);
+        $this->authorize('share', $savedView);
+
+        $savedView->update(['is_shared' => true]);
+
+        return new SavedViewResource($savedView->fresh());
+    }
+
+    /**
+     * Revoke team-wide sharing on a saved view.
+     */
+    public function unshare(Request $request, SavedView $savedView): SavedViewResource
+    {
+        $this->ensureOrganizationScope($savedView);
+        $this->authorize('share', $savedView);
+
+        $savedView->update(['is_shared' => false]);
+
+        return new SavedViewResource($savedView->fresh());
+    }
+
+    /**
+     * List saved views shared by other team members.
+     */
+    public function sharedIndex(Request $request): AnonymousResourceCollection
+    {
+        $this->authorize('viewAny', SavedView::class);
+
+        $views = SavedView::where('is_shared', true)
+            ->where('user_id', '!=', $request->user()->id)
+            ->with('user')
+            ->orderBy('name')
+            ->limit(100)
+            ->get();
+
+        return SavedViewResource::collection($views);
+    }
+
+    /**
      * Delete a saved view.
      */
     public function destroy(SavedView $savedView): Response

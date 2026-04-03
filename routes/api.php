@@ -193,6 +193,9 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::get('dashboard/my-stats', [DashboardController::class, 'myStats'])->name('dashboard.my-stats');
             // Saved Views
             Route::apiResource('saved-views', SavedViewController::class);
+            Route::post('saved-views/{savedView}/share', [SavedViewController::class, 'share'])->name('saved-views.share');
+            Route::delete('saved-views/{savedView}/share', [SavedViewController::class, 'unshare'])->name('saved-views.unshare');
+            Route::get('shared-views', [SavedViewController::class, 'sharedIndex'])->name('shared-views.index');
             // Ticket Export (BE-28)
             Route::get('export/tickets', [ExportController::class, 'tickets'])->name('export.tickets');
 

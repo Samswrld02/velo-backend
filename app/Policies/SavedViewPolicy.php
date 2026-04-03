@@ -14,7 +14,7 @@ class SavedViewPolicy
 
     public function view(User $user, SavedView $savedView): bool
     {
-        return $savedView->user_id === $user->id;
+        return $savedView->user_id === $user->id || $savedView->is_shared;
     }
 
     public function create(User $user): bool
@@ -28,6 +28,11 @@ class SavedViewPolicy
     }
 
     public function delete(User $user, SavedView $savedView): bool
+    {
+        return $savedView->user_id === $user->id;
+    }
+
+    public function share(User $user, SavedView $savedView): bool
     {
         return $savedView->user_id === $user->id;
     }
