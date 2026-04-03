@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Services\GmailService;
 use App\Services\PostmarkService;
 use App\Services\TemplateVariableService;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -384,6 +385,130 @@ it('writes back gmail message id after Gmail send', function (): void {
     );
 
     expect($this->message->fresh()->gmail_message_id)->toBe('gmail-sent-id');
+});
+
+it('blocks retry when send_attempted_at is already set', function (): void {
+    DB::table('ticket_messages')
+        ->where('id', $this->message->id)
+        ->update(['send_attempted_at' => now()]);
+
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldNotReceive('sendEmail');
+
+    (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        app(GmailService::class),
+        $postmarkService,
+        app(TemplateVariableService::class),
+    );
+
+    Bus::assertNotDispatched(SendDiscordLogJob::class);
+});
+
+it('resets send_attempted_at when provider throws so retry can proceed', function (): void {
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldReceive('sendEmail')
+        ->once()
+        ->andThrow(new RuntimeException('Postmark verzending mislukt: timeout'));
+
+    try {
+        (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+            app(GmailService::class),
+            $postmarkService,
+            app(TemplateVariableService::class),
+        );
+    } catch (RuntimeException) {
+        // Expected
+    }
+
+    expect($this->message->fresh()->send_attempted_at)->toBeNull();
+});
+
+it('sets send_attempted_at before sending and keeps it after success', function (): void {
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldReceive('sendEmail')
+        ->once()
+        ->andReturn(['MessageID' => 'pm-sentinel-test', 'ErrorCode' => 0, 'Message' => 'OK']);
+
+    (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        app(GmailService::class),
+        $postmarkService,
+        app(TemplateVariableService::class),
+    );
+
+    $fresh = $this->message->fresh();
+    expect($fresh->send_attempted_at)->not->toBeNull()
+        ->and($fresh->gmail_message_id)->toBe('pm-sentinel-test');
+});
+
+it('allows retry after provider failure then succeeds on second attempt', function (): void {
+    $callCount = 0;
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldReceive('sendEmail')
+        ->andReturnUsing(function () use (&$callCount) {
+            $callCount++;
+            if ($callCount === 1) {
+                throw new RuntimeException('Postmark verzending mislukt: timeout');
+            }
+
+            return ['MessageID' => 'pm-retry-success', 'ErrorCode' => 0, 'Message' => 'OK'];
+        });
+
+    // First attempt: provider fails
+    try {
+        (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+            app(GmailService::class),
+            $postmarkService,
+            app(TemplateVariableService::class),
+        );
+    } catch (RuntimeException) {
+        // Expected
+    }
+
+    expect($this->message->fresh()->send_attempted_at)->toBeNull();
+
+    // Second attempt: provider succeeds
+    (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        app(GmailService::class),
+        $postmarkService,
+        app(TemplateVariableService::class),
+    );
+
+    expect($callCount)->toBe(2)
+        ->and($this->message->fresh()->gmail_message_id)->toBe('pm-retry-success');
+});
+
+it('does not reset sentinel when provider succeeds but DB update fails', function (): void {
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldReceive('sendEmail')
+        ->once()
+        ->andReturn(['MessageID' => 'pm-success-id', 'ErrorCode' => 0, 'Message' => 'OK']);
+
+    // Simulate DB failure on gmail_message_id write after provider success
+    TicketMessage::updating(function (TicketMessage $model): void {
+        if (array_key_exists('gmail_message_id', $model->getDirty())) {
+            throw new QueryException(
+                'mysql',
+                'UPDATE ticket_messages SET gmail_message_id = ?',
+                ['pm-success-id'],
+                new RuntimeException('Connection timed out'),
+            );
+        }
+    });
+
+    try {
+        (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+            app(GmailService::class),
+            $postmarkService,
+            app(TemplateVariableService::class),
+        );
+    } catch (QueryException) {
+        // Expected — DB update failed after successful provider send
+    }
+
+    // Sentinel must remain set — the email was already sent by the provider
+    $fresh = $this->message->fresh();
+    expect($fresh->send_attempted_at)->not->toBeNull()
+        ->and($fresh->gmail_message_id)->toBeNull();
 });
 
 it('logs critical when job permanently fails', function (): void {
