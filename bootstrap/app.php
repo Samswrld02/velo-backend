@@ -1,12 +1,14 @@
 <?php
 
 use App\Enums\ErrorCode;
+use App\Http\Controllers\HealthController;
 use App\Http\Middleware\RequireAdmin;
 use App\Http\Middleware\SetCurrentOrganization;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -18,6 +20,9 @@ return Application::configure(basePath: dirname(__DIR__))
         api: __DIR__.'/../routes/api.php',
         channels: __DIR__.'/../routes/channels.php',
         commands: __DIR__.'/../routes/console.php',
+        then: function () {
+            Route::get('/up', HealthController::class);
+        },
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->api(prepend: [

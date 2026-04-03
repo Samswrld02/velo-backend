@@ -19,7 +19,7 @@ test('health endpoint returns 503 when database is unreachable', function () {
         Mockery::mock(['count' => 0])
     );
 
-    Cache::shouldReceive('has')->with('health')->once()->andReturn(false);
+    Cache::shouldReceive('has')->with('health')->once()->andReturn(true);
 
     $response = $this->getJson('/up');
 
@@ -51,7 +51,7 @@ test('health endpoint returns 503 when queue table is unreachable', function () 
     DB::shouldReceive('select')->with('SELECT 1')->once()->andReturn([1]);
     DB::shouldReceive('table')->with('jobs')->once()->andThrow(new RuntimeException('Queue down'));
 
-    Cache::shouldReceive('has')->with('health')->once()->andReturn(false);
+    Cache::shouldReceive('has')->with('health')->once()->andReturn(true);
 
     $response = $this->getJson('/up');
 
