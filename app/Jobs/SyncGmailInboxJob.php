@@ -76,9 +76,9 @@ class SyncGmailInboxJob implements ShouldQueue
                     'processed' => $count,
                 ]);
             } catch (\Throwable $e) {
-                Log::channel('gmail')->error("Gmail sync mislukt voor inbox {$inbox->id}: ".$e->getMessage(), [
+                Log::channel('gmail')->error("Gmail sync mislukt voor inbox {$inbox->id}", [
                     'exception' => $e::class,
-                    'trace' => $e->getTraceAsString(),
+                    'error' => $e->getMessage(),
                 ]);
             }
         }
@@ -120,7 +120,7 @@ class SyncGmailInboxJob implements ShouldQueue
                     }
                 }
             } else {
-                Log::channel('gmail')->info("Gmail history expired for inbox {$inbox->id}, falling back to full backfill.");
+                Log::channel('gmail')->info("Gmail history verlopen voor inbox {$inbox->id}, terugvallen op volledige backfill.");
             }
         }
 
@@ -145,8 +145,12 @@ class SyncGmailInboxJob implements ShouldQueue
                     $processedCount++;
                 }
             } catch (\Throwable $e) {
-                Log::channel('gmail')->error("Gmail bericht verwerking mislukt: {$message['id']}", [
+                $summary = $this->extractMessageSummary($message);
+                Log::channel('gmail')->error('Gmail bericht verwerking mislukt', [
+                    'message_id' => $message['id'],
                     'inbox_id' => $inbox->id,
+                    'subject' => $summary['subject'],
+                    'from' => $summary['from'],
                     'error' => $e->getMessage(),
                 ]);
 
@@ -381,7 +385,30 @@ class SyncGmailInboxJob implements ShouldQueue
         // Process Trello email commands
         $this->processTrelloCommands($contact, $ticket, $inbox, $subject, $body);
 
+        Log::channel('gmail')->debug('Bericht verwerkt', [
+            'message_id' => $gmailMessageId,
+            'inbox_id' => $inbox->id,
+            'subject' => $subject,
+            'from' => $fromEmail,
+            'new_ticket' => $isNewTicket,
+        ]);
+
         return true;
+    }
+
+    /**
+     * @param  array<string, mixed>  $message
+     * @return array{subject: string, from: string}
+     */
+    private function extractMessageSummary(array $message): array
+    {
+        $headers = collect($message['payload']['headers'] ?? [])
+            ->keyBy(fn (array $h): string => strtolower($h['name']));
+
+        return [
+            'subject' => mb_substr($headers['subject']['value'] ?? '(geen onderwerp)', 0, 200),
+            'from' => $headers['from']['value'] ?? '(onbekend)',
+        ];
     }
 
     /**
