@@ -65,6 +65,17 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
 
+        RateLimiter::for('forgot-password', function (Request $request) {
+            return Limit::perMinute(5)
+                ->by(Str::lower($request->input('email', '')).'|'.$request->ip())
+                ->response(function (Request $request, array $headers) {
+                    return response()->json([
+                        'message' => 'Te veel verzoeken. Probeer het over een minuut opnieuw.',
+                        'code' => ErrorCode::RateLimitExceeded->value,
+                    ], 429, $headers);
+                });
+        });
+
         RateLimiter::for('login', function (Request $request) {
             return Limit::perMinute(5)
                 ->by(Str::lower($request->input('email', '')).'|'.$request->ip())
