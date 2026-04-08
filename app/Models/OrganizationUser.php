@@ -18,6 +18,7 @@ class OrganizationUser extends Model
     protected $fillable = [
         'organization_id',
         'user_id',
+        'email_signature',
     ];
 
     protected static function boot(): void

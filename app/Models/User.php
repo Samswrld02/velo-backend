@@ -27,6 +27,8 @@ class User extends Authenticatable
         'password',
         'active',
         'email_signature',
+        'function_title',
+        'phone',
         'preferences',
     ];
 
@@ -73,7 +75,8 @@ class User extends Authenticatable
 
     public function organizations(): BelongsToMany
     {
-        return $this->belongsToMany(Organization::class, 'organization_users');
+        return $this->belongsToMany(Organization::class, 'organization_users')
+            ->withPivot('email_signature');
     }
 
     public function inboxes(): BelongsToMany

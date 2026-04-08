@@ -28,6 +28,7 @@ class UpdateOrganizationRequest extends FormRequest
             'discord_critical_role_id' => ['sometimes', 'nullable', 'string', 'max:255'],
             'default_email_template_id' => ['sometimes', 'nullable', 'uuid'],
             'trello_api_token' => ['sometimes', 'nullable', 'string'],
+            'signature_template' => ['sometimes', 'nullable', 'string', 'max:10000'],
         ];
     }
 }
