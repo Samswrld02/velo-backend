@@ -858,6 +858,81 @@ test('truncates oversized body instead of rejecting', function () {
 
 // --- To Header Fallback ---
 
+// --- RFC Message-ID Extraction ---
+
+test('stores rfc_message_id from Postmark Headers array for new ticket', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload([
+        'Headers' => [
+            ['Name' => 'Message-ID', 'Value' => '<abc123@mail.gmail.com>'],
+            ['Name' => 'X-Mailer', 'Value' => 'Some Mailer'],
+        ],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $message = TicketMessage::first();
+    expect($message->rfc_message_id)->toBe('<abc123@mail.gmail.com>');
+});
+
+test('stores rfc_message_id from Postmark Headers for reply to existing ticket', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "Re: [Ticket #{$ticket->ticket_number}] Follow up",
+        'From' => 'jan@example.com',
+        'Headers' => [
+            ['Name' => 'Message-ID', 'Value' => '<reply456@mail.gmail.com>'],
+        ],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $message = TicketMessage::where('ticket_id', $ticket->id)->first();
+    expect($message->rfc_message_id)->toBe('<reply456@mail.gmail.com>');
+});
+
+test('sets rfc_message_id to null when no Message-ID in Headers', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload([
+        'Headers' => [
+            ['Name' => 'X-Mailer', 'Value' => 'Some Mailer'],
+        ],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $message = TicketMessage::first();
+    expect($message->rfc_message_id)->toBeNull();
+});
+
+test('handles case-insensitive Message-ID header name', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload([
+        'Headers' => [
+            ['Name' => 'message-id', 'Value' => '<lowercase@mail.gmail.com>'],
+        ],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $message = TicketMessage::first();
+    expect($message->rfc_message_id)->toBe('<lowercase@mail.gmail.com>');
+});
+
+// --- To Header Fallback ---
+
 test('falls back to To header when OriginalRecipient is absent', function () {
     $org = Organization::factory()->create();
     Inbox::factory()->create([

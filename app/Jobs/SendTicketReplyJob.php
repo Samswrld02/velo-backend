@@ -103,24 +103,18 @@ class SendTicketReplyJob implements ShouldQueue
 
         $from = $inbox->reply_from_email ?: $inbox->email_address ?: config('mail.from.address');
 
+        // Look up the RFC 2822 Message-ID from the most recent message in this thread
+        // for email threading (In-Reply-To / References headers)
+        $inReplyTo = TicketMessage::where('ticket_id', $ticket->id)
+            ->whereNotNull('rfc_message_id')
+            ->latest('created_at')
+            ->value('rfc_message_id');
+
         $providerMessageId = null;
 
         try {
             if ($inbox->connection_type === 'gmail' && ! empty($inbox->gmail_credentials['connected'])) {
                 $accessToken = $gmailService->refreshTokenIfNeeded($inbox);
-
-                $inReplyTo = null;
-                $lastGmailMessage = TicketMessage::where('ticket_id', $ticket->id)
-                    ->whereNotNull('gmail_message_id')
-                    ->latest('created_at')
-                    ->first();
-
-                if ($lastGmailMessage?->gmail_message_id) {
-                    $inReplyTo = $gmailService->fetchMessageIdHeader(
-                        $accessToken,
-                        $lastGmailMessage->gmail_message_id,
-                    );
-                }
 
                 $result = $gmailService->sendEmail(
                     $accessToken,
@@ -134,7 +128,7 @@ class SendTicketReplyJob implements ShouldQueue
 
                 $providerMessageId = $result['id'] ?? null;
             } else {
-                $result = $postmarkService->sendEmail($from, $contact->email, $subject, $bodyHtml);
+                $result = $postmarkService->sendEmail($from, $contact->email, $subject, $bodyHtml, $inReplyTo);
 
                 $providerMessageId = $result['MessageID'] ?? null;
             }

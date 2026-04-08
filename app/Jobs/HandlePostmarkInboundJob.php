@@ -82,6 +82,11 @@ class HandlePostmarkInboundJob implements ShouldQueue
         // Extract message fields
         $subject = mb_substr($this->payload['Subject'] ?? '(geen onderwerp)', 0, 500);
         $postmarkMessageId = $this->payload['MessageID'] ?? null;
+
+        // Extract RFC 2822 Message-ID from Postmark's Headers array (case-insensitive)
+        $postmarkHeaders = collect($this->payload['Headers'] ?? [])
+            ->keyBy(fn (array $h): string => strtolower($h['Name']));
+        $rfcMessageId = $postmarkHeaders->get('message-id')['Value'] ?? null;
         $emailDate = ! empty($this->payload['Date'])
             ? Carbon::parse($this->payload['Date'])
             : now();
@@ -141,9 +146,9 @@ class HandlePostmarkInboundJob implements ShouldQueue
         }
 
         if ($existingTicket) {
-            $this->addMessageToExistingTicket($existingTicket, $contact, $inbox, $body, $postmarkMessageId, $emailDate);
+            $this->addMessageToExistingTicket($existingTicket, $contact, $inbox, $body, $postmarkMessageId, $emailDate, $rfcMessageId);
         } else {
-            $this->createNewTicket($inbox, $contact, $subject, $body, $postmarkMessageId, $emailDate, $fromName, $slaService);
+            $this->createNewTicket($inbox, $contact, $subject, $body, $postmarkMessageId, $emailDate, $fromName, $slaService, $rfcMessageId);
         }
     }
 
@@ -154,6 +159,7 @@ class HandlePostmarkInboundJob implements ShouldQueue
         string $body,
         ?string $postmarkMessageId,
         Carbon $emailDate,
+        ?string $rfcMessageId = null,
     ): void {
         $message = new TicketMessage([
             'ticket_id' => $ticket->id,
@@ -163,6 +169,7 @@ class HandlePostmarkInboundJob implements ShouldQueue
             'body' => $body,
             'via' => 'email',
             'gmail_message_id' => $postmarkMessageId,
+            'rfc_message_id' => $rfcMessageId,
         ]);
         $message->created_at = $emailDate;
         $message->save();
@@ -190,6 +197,7 @@ class HandlePostmarkInboundJob implements ShouldQueue
         Carbon $emailDate,
         string $fromName,
         SlaService $slaService,
+        ?string $rfcMessageId = null,
     ): void {
         // Strip Re:/Fwd:/FW:/AW:/Antw: prefixes
         $cleanSubject = trim(preg_replace('/^(Re:|Fwd:|FW:|AW:|Antw:)\s*/i', '', $subject));
@@ -221,6 +229,7 @@ class HandlePostmarkInboundJob implements ShouldQueue
             'body' => $body,
             'via' => 'email',
             'gmail_message_id' => $postmarkMessageId,
+            'rfc_message_id' => $rfcMessageId,
         ]);
         $message->created_at = $emailDate;
         $message->save();
