@@ -147,7 +147,7 @@ class HandlePostmarkInboundJob implements ShouldQueue
         }
 
         if ($existingTicket) {
-            $this->addMessageToExistingTicket($existingTicket, $contact, $inbox, $body, $postmarkMessageId, $emailDate, $rfcMessageId);
+            $this->addMessageToExistingTicket($existingTicket, $contact, $inbox, $body, $postmarkMessageId, $emailDate, $slaService, $rfcMessageId);
         } else {
             $this->createNewTicket($inbox, $contact, $subject, $body, $postmarkMessageId, $emailDate, $fromName, $slaService, $rfcMessageId);
         }
@@ -160,6 +160,7 @@ class HandlePostmarkInboundJob implements ShouldQueue
         string $body,
         ?string $postmarkMessageId,
         Carbon $emailDate,
+        SlaService $slaService,
         ?string $rfcMessageId = null,
     ): void {
         $message = new TicketMessage([
@@ -181,7 +182,14 @@ class HandlePostmarkInboundJob implements ShouldQueue
         if ($ticket->status === TicketStatus::Closed) {
             Ticket::withoutGlobalScopes()
                 ->where('id', $ticket->id)
-                ->update(['status' => TicketStatus::New->value, 'closed_at' => null]);
+                ->update([
+                    'status' => TicketStatus::New->value,
+                    'closed_at' => null,
+                    'sla_breached' => false,
+                    'sla_warning_sent_at' => null,
+                ]);
+
+            $slaService->calculateDeadline($ticket);
 
             ActivityLog::create([
                 'organization_id' => $inbox->organization_id,

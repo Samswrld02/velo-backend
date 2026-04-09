@@ -16,6 +16,7 @@ use App\Models\EmailBlockPattern;
 use App\Models\Inbox;
 use App\Models\Notification;
 use App\Models\Organization;
+use App\Models\SlaPolicy;
 use App\Models\Ticket;
 use App\Models\TicketMessage;
 use App\Services\EmailBlockPatternService;
@@ -440,6 +441,49 @@ test('reopens closed ticket on reply', function () {
     $ticket->refresh();
     expect($ticket->status)->toBe(TicketStatus::New);
     expect($ticket->closed_at)->toBeNull();
+});
+
+test('resets sla fields when auto-reopening a closed ticket', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+
+    SlaPolicy::factory()->create([
+        'organization_id' => $org->id,
+        'is_active' => true,
+        'resolution_time_hours' => 24,
+    ]);
+
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+        'status' => TicketStatus::Closed,
+        'closed_at' => now()->subDay(),
+        'sla_deadline' => now()->subWeek(),
+        'sla_breached' => true,
+        'sla_warning_sent_at' => now()->subDays(2),
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "Re: [Ticket #{$ticket->ticket_number}] Issue",
+        'From' => 'jan@example.com',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(
+        app(EmailBlockPatternService::class),
+        app(SlaService::class)
+    );
+
+    $ticket->refresh();
+    expect($ticket->status)->toBe(TicketStatus::New);
+    expect($ticket->sla_breached)->toBeFalse();
+    expect($ticket->sla_warning_sent_at)->toBeNull();
+    expect($ticket->sla_deadline)->not->toBeNull();
 });
 
 // --- Contact Handling ---
