@@ -24,6 +24,7 @@ class OrganizationResource extends JsonResource
             'brand_colors' => $this->brand_colors,
             'discord_critical_role_id' => $this->discord_critical_role_id,
             'default_email_template_id' => $this->default_email_template_id,
+            'signature_template' => $this->signature_template,
             'has_trello_token' => ! empty($this->trello_api_token),
             'created_at' => $this->created_at->toISOString(),
             'updated_at' => $this->updated_at->toISOString(),
