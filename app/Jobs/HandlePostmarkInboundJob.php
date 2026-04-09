@@ -10,6 +10,7 @@ use App\Enums\TicketStatus;
 use App\Enums\TicketType;
 use App\Events\MessageCreated;
 use App\Events\TicketUpdated;
+use App\Models\ActivityLog;
 use App\Models\Contact;
 use App\Models\Inbox;
 use App\Models\Notification;
@@ -189,6 +190,21 @@ class HandlePostmarkInboundJob implements ShouldQueue
                 ]);
 
             $slaService->calculateDeadline($ticket);
+
+            ActivityLog::create([
+                'organization_id' => $inbox->organization_id,
+                'inbox_id' => $inbox->id,
+                'ticket_id' => $ticket->id,
+                'ticket_number' => $ticket->ticket_number,
+                'ticket_subject' => $ticket->subject,
+                'event_type' => 'status_changed',
+                'actor_name' => $contact->name,
+                'actor_id' => null,
+                'details' => [
+                    'old_value' => 'Gesloten',
+                    'new_value' => 'Nieuw',
+                ],
+            ]);
         }
 
         TicketUpdated::dispatch($ticket->id, $inbox->organization_id, 'updated');
@@ -223,6 +239,18 @@ class HandlePostmarkInboundJob implements ShouldQueue
                 : TicketPriority::Normal,
             'type' => TicketType::Question,
             'channel' => TicketChannel::Email,
+        ]);
+
+        ActivityLog::create([
+            'organization_id' => $inbox->organization_id,
+            'inbox_id' => $inbox->id,
+            'ticket_id' => $ticket->id,
+            'ticket_number' => $ticket->ticket_number,
+            'ticket_subject' => $cleanSubject,
+            'event_type' => 'ticket_created',
+            'actor_name' => $contact->name,
+            'actor_id' => null,
+            'details' => [],
         ]);
 
         TicketUpdated::dispatch($ticket->id, $inbox->organization_id, 'created');

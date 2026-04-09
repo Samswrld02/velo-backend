@@ -26,6 +26,7 @@ class TicketBulkController extends Controller
         'new' => 'Nieuw',
         'in_progress' => 'In behandeling',
         'on_hold' => 'In wacht',
+        'waiting_for_customer' => 'Wacht op klant',
         'resolved' => 'Opgelost',
         'closed' => 'Gesloten',
     ];
@@ -168,7 +169,7 @@ class TicketBulkController extends Controller
                     'ticket_subject' => $source->subject,
                     'event_type' => 'ticket_merged',
                     'actor_name' => $user->name,
-                'actor_id' => $user->id,
+                    'actor_id' => $user->id,
                     'details' => [
                         'merged_into_ticket_id' => $targetTicket->id,
                         'merged_into_ticket_number' => $targetTicket->ticket_number,
@@ -266,6 +267,10 @@ class TicketBulkController extends Controller
 
         if ($ticket->status === TicketStatus::OnHold) {
             ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'ticket_on_hold', $ticket->id);
+        }
+
+        if ($ticket->status === TicketStatus::WaitingForCustomer) {
+            ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'ticket_waiting_for_customer', $ticket->id);
         }
 
         return true;
@@ -437,7 +442,8 @@ class TicketBulkController extends Controller
             TicketStatus::Closed => ['closed_at' => now()],
             TicketStatus::New,
             TicketStatus::InProgress,
-            TicketStatus::OnHold => ['resolved_at' => null, 'closed_at' => null],
+            TicketStatus::OnHold,
+            TicketStatus::WaitingForCustomer => ['resolved_at' => null, 'closed_at' => null],
         };
     }
 
