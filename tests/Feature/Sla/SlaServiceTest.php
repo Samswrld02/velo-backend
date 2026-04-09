@@ -13,6 +13,10 @@ beforeEach(function () {
     $this->org = Organization::factory()->create();
 });
 
+afterEach(function () {
+    Carbon::setTestNow(null);
+});
+
 test('sets sla_deadline based on active policy resolution_time_hours', function () {
     SlaPolicy::factory()->create([
         'organization_id' => $this->org->id,

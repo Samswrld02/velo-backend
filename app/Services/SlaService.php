@@ -118,9 +118,19 @@ class SlaService
         // Move current to the next valid business moment
         $current = $this->moveToNextBusinessMoment($current, $workingDays, $bhStartMinutes, $bhEndMinutes);
 
-        while ($remaining > 0) {
+        $maxIterations = $hours * 10 + 10;
+        $iterations = 0;
+
+        while ($remaining > 0 && $iterations < $maxIterations) {
+            $iterations++;
             $currentMinuteOfDay = $current->hour * 60 + $current->minute;
             $minutesLeftToday = $bhEndMinutes - $currentMinuteOfDay;
+
+            if ($minutesLeftToday <= 0) {
+                $current = $this->advanceToNextWorkingDay($current, $workingDays, $bhStartMinutes);
+
+                continue;
+            }
 
             if ($remaining <= $minutesLeftToday) {
                 $current->addMinutes($remaining);
