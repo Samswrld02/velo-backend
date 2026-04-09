@@ -44,6 +44,7 @@ class CheckSlaDeadlinesJob implements ShouldQueue
             ->whereNotIn('status', [
                 TicketStatus::Resolved->value,
                 TicketStatus::Closed->value,
+                TicketStatus::WaitingForCustomer->value,
             ])
             ->chunkById(100, function ($tickets): void {
                 foreach ($tickets as $ticket) {
@@ -74,6 +75,7 @@ class CheckSlaDeadlinesJob implements ShouldQueue
             ->whereNotIn('status', [
                 TicketStatus::Resolved->value,
                 TicketStatus::Closed->value,
+                TicketStatus::WaitingForCustomer->value,
             ])
             ->chunkById(100, function ($tickets): void {
                 foreach ($tickets as $ticket) {

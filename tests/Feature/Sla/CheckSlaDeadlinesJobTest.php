@@ -258,6 +258,31 @@ test('skips warning for resolved or closed tickets', function () {
     Queue::assertNothingPushed();
 });
 
+test('skips breach and warning for waiting_for_customer tickets', function () {
+    Queue::fake([SendSlaWarningEmailJob::class]);
+
+    // Breached deadline — should be skipped
+    Ticket::factory()->create([
+        'sla_deadline' => now()->subHour(),
+        'sla_breached' => false,
+        'status' => TicketStatus::WaitingForCustomer,
+    ]);
+
+    // Warning window — should be skipped
+    Ticket::factory()->create([
+        'sla_deadline' => now()->addMinutes(20),
+        'sla_breached' => false,
+        'sla_warning_sent_at' => null,
+        'status' => TicketStatus::WaitingForCustomer,
+    ]);
+
+    (new CheckSlaDeadlinesJob)->handle();
+
+    expect(Notification::count())->toBe(0);
+    expect(Ticket::withoutGlobalScopes()->where('sla_breached', true)->count())->toBe(0);
+    Queue::assertNothingPushed();
+});
+
 test('skips warning for already breached tickets', function () {
     Queue::fake([SendSlaWarningEmailJob::class]);
 

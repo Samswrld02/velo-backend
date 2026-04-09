@@ -188,6 +188,10 @@ class TicketController extends Controller
             if ($ticket->status === TicketStatus::OnHold) {
                 ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'ticket_on_hold', $ticket->id);
             }
+
+            if ($ticket->status === TicketStatus::WaitingForCustomer) {
+                ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'ticket_waiting_for_customer', $ticket->id);
+            }
         }
 
         if (isset($validated['priority']) && $validated['priority'] !== $originalPriority) {
@@ -272,7 +276,8 @@ class TicketController extends Controller
             TicketStatus::Closed => ['closed_at' => now()],
             TicketStatus::New,
             TicketStatus::InProgress,
-            TicketStatus::OnHold => ['resolved_at' => null, 'closed_at' => null],
+            TicketStatus::OnHold,
+            TicketStatus::WaitingForCustomer => ['resolved_at' => null, 'closed_at' => null],
         };
     }
 
@@ -285,6 +290,7 @@ class TicketController extends Controller
             'new' => 'Nieuw',
             'in_progress' => 'In behandeling',
             'on_hold' => 'In wacht',
+            'waiting_for_customer' => 'Wacht op klant',
             'resolved' => 'Opgelost',
             'closed' => 'Gesloten',
         ];
