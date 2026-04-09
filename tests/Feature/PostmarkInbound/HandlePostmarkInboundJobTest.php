@@ -10,6 +10,7 @@ use App\Events\TicketUpdated;
 use App\Jobs\ExecuteAutomationRulesJob;
 use App\Jobs\HandlePostmarkInboundJob;
 use App\Jobs\SendDiscordLogJob;
+use App\Models\ActivityLog;
 use App\Models\Contact;
 use App\Models\EmailBlockPattern;
 use App\Models\Inbox;
@@ -321,6 +322,94 @@ test('dispatches TicketUpdated with updated action for reply', function () {
     Event::assertDispatched(TicketUpdated::class, function ($event) {
         return $event->action === 'updated';
     });
+});
+
+// --- Ticket Reopening ---
+
+// --- Activity Log ---
+
+test('creates ticket_created activity log entry for new inbound email', function () {
+    $inbox = createPostmarkInbox();
+    $payload = fakePostmarkPayload();
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $ticket = Ticket::withoutGlobalScopes()->first();
+    $log = ActivityLog::where('ticket_id', $ticket->id)->first();
+
+    expect($log)->not->toBeNull();
+    expect($log->event_type)->toBe('ticket_created');
+    expect($log->actor_name)->toBe('Jan de Vries');
+    expect($log->actor_id)->toBeNull();
+    expect($log->organization_id)->toBe($inbox->organization_id);
+    expect($log->inbox_id)->toBe($inbox->id);
+    expect($log->ticket_number)->toBe($ticket->ticket_number);
+    expect($log->ticket_subject)->toBe($ticket->subject);
+    expect($log->details)->toBe([]);
+});
+
+test('creates status_changed activity log entry when reopening closed ticket', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+        'name' => 'Jan de Vries',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+        'status' => TicketStatus::Closed,
+        'closed_at' => now(),
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "Re: [Ticket #{$ticket->ticket_number}] Gesloten ticket",
+        'From' => 'jan@example.com',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $log = ActivityLog::where('ticket_id', $ticket->id)
+        ->where('event_type', 'status_changed')
+        ->first();
+
+    expect($log)->not->toBeNull();
+    expect($log->actor_name)->toBe('Jan de Vries');
+    expect($log->actor_id)->toBeNull();
+    expect($log->details)->toBe([
+        'old_value' => 'Gesloten',
+        'new_value' => 'Nieuw',
+    ]);
+    expect($log->organization_id)->toBe($org->id);
+    expect($log->inbox_id)->toBe($inbox->id);
+});
+
+test('does not create status_changed activity log when replying to non-closed ticket', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+        'status' => TicketStatus::New,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "Re: [Ticket #{$ticket->ticket_number}] Open ticket",
+        'From' => 'jan@example.com',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(ActivityLog::where('event_type', 'status_changed')->count())->toBe(0);
 });
 
 // --- Ticket Reopening ---
