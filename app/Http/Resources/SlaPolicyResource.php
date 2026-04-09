@@ -20,6 +20,9 @@ class SlaPolicyResource extends JsonResource
             'resolution_time_hours' => $this->resolution_time_hours,
             'priority_overrides' => $this->priority_overrides,
             'is_active' => $this->is_active,
+            'business_hours_start' => $this->business_hours_start,
+            'business_hours_end' => $this->business_hours_end,
+            'working_days' => $this->working_days,
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
         ];
