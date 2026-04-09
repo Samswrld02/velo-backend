@@ -1045,6 +1045,53 @@ test('updates history_id after successful incremental sync', function () {
     expect($inbox->gmail_credentials['history_id'])->toBe('80001');
 });
 
+// --- RFC Message-ID Extraction ---
+
+test('stores rfc_message_id from Gmail Message-ID header', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage([
+        'id' => 'msg-with-rfc-id',
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'Jan de Vries <jan@example.com>'],
+                ['name' => 'Subject', 'value' => 'Test onderwerp'],
+                ['name' => 'Message-ID', 'value' => '<CADVnQy789@mail.gmail.com>'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Hello world</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $ticketMessage = TicketMessage::where('gmail_message_id', 'msg-with-rfc-id')->first();
+    expect($ticketMessage->rfc_message_id)->toBe('<CADVnQy789@mail.gmail.com>');
+});
+
+test('sets rfc_message_id to null when no Message-ID header in Gmail payload', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage([
+        'id' => 'msg-without-rfc-id',
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'Jan de Vries <jan@example.com>'],
+                ['name' => 'Subject', 'value' => 'Test onderwerp'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Hello world</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $ticketMessage = TicketMessage::where('gmail_message_id', 'msg-without-rfc-id')->first();
+    expect($ticketMessage->rfc_message_id)->toBeNull();
+});
+
 test('incremental sync with no new messages still updates history_id', function () {
     $inbox = createGmailInboxWithHistoryId(historyId: '70000');
 

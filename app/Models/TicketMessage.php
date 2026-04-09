@@ -26,6 +26,7 @@ class TicketMessage extends Model
         'body',
         'via',
         'gmail_message_id',
+        'rfc_message_id',
         'send_attempted_at',
         'in_reply_to_message_id',
     ];

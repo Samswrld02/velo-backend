@@ -247,6 +247,7 @@ class SyncGmailInboxJob implements ShouldQueue
         $headers = collect($message['payload']['headers'] ?? [])
             ->keyBy(fn (array $h): string => strtolower($h['name']));
 
+        $rfcMessageId = $headers['message-id']['value'] ?? null;
         $fromHeader = $headers['from']['value'] ?? '';
         $subject = mb_substr($headers['subject']['value'] ?? '(geen onderwerp)', 0, 500);
         $internalDateMs = (int) ($message['internalDate'] ?? now()->getTimestampMs());
@@ -350,6 +351,7 @@ class SyncGmailInboxJob implements ShouldQueue
             'via' => 'email',
             'visibility' => MessageVisibility::Public,
             'gmail_message_id' => $gmailMessageId,
+            'rfc_message_id' => $rfcMessageId,
         ]);
         $ticketMessage->created_at = $emailDate;
         $ticketMessage->save();
