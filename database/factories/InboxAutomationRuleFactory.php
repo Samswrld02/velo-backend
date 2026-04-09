@@ -36,4 +36,13 @@ class InboxAutomationRuleFactory extends Factory
             'event_type' => $eventType,
         ]);
     }
+
+    public function scheduled(string $scheduleType, int $scheduleValue): static
+    {
+        return $this->state(fn (array $attributes): array => [
+            'event_type' => null,
+            'schedule_type' => $scheduleType,
+            'schedule_value' => $scheduleValue,
+        ]);
+    }
 }
