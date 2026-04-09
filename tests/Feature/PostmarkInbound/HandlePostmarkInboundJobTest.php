@@ -847,6 +847,168 @@ test('does not match ticket number from another organization', function () {
     expect(Ticket::withoutGlobalScopes()->count())->toBe(2);
 });
 
+// --- In-Reply-To Header Threading ---
+
+test('threads reply via In-Reply-To header when subject tag is absent', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+    ]);
+
+    $originalMessage = new TicketMessage([
+        'ticket_id' => $ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $contact->id,
+        'visibility' => MessageVisibility::Public,
+        'body' => '<p>Original message</p>',
+        'via' => 'email',
+        'rfc_message_id' => '<original-abc@mail.example.com>',
+    ]);
+    $originalMessage->save();
+
+    $payload = fakePostmarkPayload([
+        'Subject' => 'Re: Hulp nodig',
+        'From' => 'jan@example.com',
+        'FromName' => 'Jan de Vries',
+        'Headers' => [
+            ['Name' => 'In-Reply-To', 'Value' => '<original-abc@mail.example.com>'],
+        ],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+    expect(TicketMessage::where('ticket_id', $ticket->id)->count())->toBe(2);
+});
+
+test('creates new ticket when In-Reply-To does not match any stored message', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload([
+        'Subject' => 'Re: Some topic',
+        'Headers' => [
+            ['Name' => 'In-Reply-To', 'Value' => '<nonexistent@mail.example.com>'],
+        ],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+});
+
+test('In-Reply-To does not thread into a different organization', function () {
+    $org1 = Organization::factory()->create();
+    $inbox1 = createPostmarkInbox($org1);
+
+    $org2 = Organization::factory()->create();
+    $inbox2 = Inbox::factory()->create([
+        'organization_id' => $org2->id,
+        'email_address' => 'other@inbox.example.com',
+        'connection_type' => 'dns',
+        'is_active' => true,
+    ]);
+    $contact2 = Contact::factory()->create([
+        'organization_id' => $org2->id,
+        'email' => 'customer@example.com',
+    ]);
+    $org2Ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox2->id,
+        'organization_id' => $org2->id,
+        'requester_id' => $contact2->id,
+    ]);
+    $org2Message = new TicketMessage([
+        'ticket_id' => $org2Ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $contact2->id,
+        'visibility' => MessageVisibility::Public,
+        'body' => '<p>Org2 message</p>',
+        'via' => 'email',
+        'rfc_message_id' => '<cross-org@mail.example.com>',
+    ]);
+    $org2Message->save();
+
+    $payload = fakePostmarkPayload([
+        'Subject' => 'Re: Some topic',
+        'Headers' => [
+            ['Name' => 'In-Reply-To', 'Value' => '<cross-org@mail.example.com>'],
+        ],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    // Should create a new ticket in org1, not thread into org2's ticket
+    expect(Ticket::withoutGlobalScopes()->where('organization_id', $org1->id)->count())->toBe(1);
+    expect(TicketMessage::where('ticket_id', $org2Ticket->id)->count())->toBe(1);
+});
+
+test('subject tag takes precedence over In-Reply-To header', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket1 = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+    ]);
+
+    $ticket2 = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+    ]);
+    $ticket2Message = new TicketMessage([
+        'ticket_id' => $ticket2->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $contact->id,
+        'visibility' => MessageVisibility::Public,
+        'body' => '<p>Ticket 2 message</p>',
+        'via' => 'email',
+        'rfc_message_id' => '<ticket2-msg@mail.example.com>',
+    ]);
+    $ticket2Message->save();
+
+    // Subject points to ticket1, In-Reply-To points to ticket2
+    $payload = fakePostmarkPayload([
+        'Subject' => "Re: [Ticket #{$ticket1->ticket_number}] Original subject",
+        'From' => 'jan@example.com',
+        'FromName' => 'Jan de Vries',
+        'Headers' => [
+            ['Name' => 'In-Reply-To', 'Value' => '<ticket2-msg@mail.example.com>'],
+        ],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    // Message should be added to ticket1 (subject tag wins)
+    expect(TicketMessage::where('ticket_id', $ticket1->id)->count())->toBe(1);
+    expect(TicketMessage::where('ticket_id', $ticket2->id)->count())->toBe(1);
+});
+
+test('creates new ticket normally when In-Reply-To header is absent', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload([
+        'Subject' => 'Brand new question',
+        'Headers' => [],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+    $ticket = Ticket::withoutGlobalScopes()->first();
+    expect($ticket->subject)->toBe('Brand new question');
+});
+
 // --- Email Date ---
 
 test('sets message created_at from email Date', function () {

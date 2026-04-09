@@ -146,6 +146,23 @@ class HandlePostmarkInboundJob implements ShouldQueue
                 ->first();
         }
 
+        // Fallback: thread via In-Reply-To header (RFC 2822)
+        if ($existingTicket === null) {
+            $inReplyTo = $postmarkHeaders->get('in-reply-to')['Value'] ?? null;
+            if ($inReplyTo !== null) {
+                $parentMessage = TicketMessage::withoutGlobalScopes()
+                    ->where('rfc_message_id', $inReplyTo)
+                    ->whereHas('ticket', fn ($q) => $q->withoutGlobalScopes()
+                        ->where('organization_id', $inbox->organization_id))
+                    ->first();
+                if ($parentMessage !== null) {
+                    $existingTicket = Ticket::withoutGlobalScopes()
+                        ->where('id', $parentMessage->ticket_id)
+                        ->first();
+                }
+            }
+        }
+
         if ($existingTicket) {
             $this->addMessageToExistingTicket($existingTicket, $contact, $inbox, $body, $postmarkMessageId, $emailDate, $slaService, $rfcMessageId);
         } else {
