@@ -49,15 +49,26 @@ class SlaService
         $overrides = $policy->priority_overrides ?? [];
         $resolutionHours = $overrides[$priorityValue]['resolution_time_hours']
             ?? $policy->resolution_time_hours;
+        $responseHours = $overrides[$priorityValue]['response_time_hours']
+            ?? $policy->response_time_hours;
 
-        if ($resolutionHours === null) {
+        $baseTime = ($ticket->created_at ?? now())->copy();
+        $updates = [];
+
+        if ($resolutionHours !== null) {
+            $updates['sla_deadline'] = $baseTime->copy()->addHours((int) $resolutionHours);
+        }
+
+        if ($responseHours !== null) {
+            $updates['first_response_sla_deadline'] = $baseTime->copy()->addHours((int) $responseHours);
+        }
+
+        if (empty($updates)) {
             return;
         }
 
-        $deadline = ($ticket->created_at ?? now())->copy()->addHours((int) $resolutionHours);
-
         Ticket::withoutGlobalScopes()
             ->where('id', $ticket->id)
-            ->update(['sla_deadline' => $deadline]);
+            ->update($updates);
     }
 }

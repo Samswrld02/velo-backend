@@ -95,5 +95,35 @@ class CheckSlaDeadlinesJob implements ShouldQueue
                         ->update(['sla_warning_sent_at' => now()]);
                 }
             });
+
+        // Phase 3: First-response SLA breach detection
+        Ticket::withoutGlobalScopes()
+            ->with('requester')
+            ->where('first_response_sla_deadline', '<', now())
+            ->where('first_response_sla_breached', false)
+            ->whereNull('first_response_at')
+            ->whereNotIn('status', [
+                TicketStatus::Resolved->value,
+                TicketStatus::Closed->value,
+                TicketStatus::WaitingForCustomer->value,
+            ])
+            ->chunkById(100, function ($tickets): void {
+                foreach ($tickets as $ticket) {
+                    Ticket::withoutGlobalScopes()
+                        ->where('id', $ticket->id)
+                        ->update(['first_response_sla_breached' => true]);
+
+                    Notification::create([
+                        'inbox_id' => $ticket->inbox_id,
+                        'ticket_id' => $ticket->id,
+                        'type' => 'sla_first_response_breached',
+                        'customer_name' => $ticket->requester?->name ?? '',
+                        'subject' => $ticket->subject,
+                        'ticket_number' => $ticket->ticket_number,
+                    ]);
+
+                    TicketUpdated::dispatch($ticket->id, $ticket->organization_id, 'updated');
+                }
+            });
     }
 }

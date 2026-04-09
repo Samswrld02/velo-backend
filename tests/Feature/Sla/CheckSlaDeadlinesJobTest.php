@@ -346,3 +346,113 @@ test('warning idempotency — running twice does not double-warn', function () {
     expect(Notification::count())->toBe(1);
     Queue::assertPushed(SendSlaWarningEmailJob::class, 1);
 });
+
+// --- First-Response Breach Phase Tests ---
+
+test('marks first_response_sla_breached when deadline passed and no first_response_at', function () {
+    $ticket = Ticket::factory()->create([
+        'first_response_sla_deadline' => now()->subHour(),
+        'first_response_sla_breached' => false,
+        'first_response_at' => null,
+        'status' => TicketStatus::New,
+    ]);
+
+    (new CheckSlaDeadlinesJob)->handle();
+
+    $ticket->refresh();
+    expect($ticket->first_response_sla_breached)->toBeTrue();
+});
+
+test('creates sla_first_response_breached notification', function () {
+    $ticket = Ticket::factory()->create([
+        'first_response_sla_deadline' => now()->subHour(),
+        'first_response_sla_breached' => false,
+        'first_response_at' => null,
+        'status' => TicketStatus::InProgress,
+    ]);
+
+    (new CheckSlaDeadlinesJob)->handle();
+
+    expect(Notification::count())->toBe(1);
+    $notification = Notification::first();
+    expect($notification->type)->toBe('sla_first_response_breached');
+    expect($notification->ticket_id)->toBe($ticket->id);
+    expect($notification->inbox_id)->toBe($ticket->inbox_id);
+});
+
+test('dispatches TicketUpdated event for first-response breach', function () {
+    Ticket::factory()->create([
+        'first_response_sla_deadline' => now()->subHour(),
+        'first_response_sla_breached' => false,
+        'first_response_at' => null,
+        'status' => TicketStatus::New,
+    ]);
+
+    (new CheckSlaDeadlinesJob)->handle();
+
+    Event::assertDispatched(TicketUpdated::class, function ($event) {
+        return $event->action === 'updated';
+    });
+});
+
+test('skips first-response breach when first_response_at is already set', function () {
+    Ticket::factory()->create([
+        'first_response_sla_deadline' => now()->subHour(),
+        'first_response_sla_breached' => false,
+        'first_response_at' => now()->subMinutes(90),
+        'status' => TicketStatus::InProgress,
+    ]);
+
+    (new CheckSlaDeadlinesJob)->handle();
+
+    expect(Notification::count())->toBe(0);
+    expect(Ticket::withoutGlobalScopes()->where('first_response_sla_breached', true)->count())->toBe(0);
+});
+
+test('skips first-response breach when already breached (idempotency)', function () {
+    Ticket::factory()->create([
+        'first_response_sla_deadline' => now()->subHour(),
+        'first_response_sla_breached' => true,
+        'first_response_at' => null,
+        'status' => TicketStatus::New,
+    ]);
+
+    (new CheckSlaDeadlinesJob)->handle();
+
+    expect(Notification::count())->toBe(0);
+});
+
+test('skips first-response breach for resolved and closed tickets', function () {
+    Ticket::factory()->create([
+        'first_response_sla_deadline' => now()->subHour(),
+        'first_response_sla_breached' => false,
+        'first_response_at' => null,
+        'status' => TicketStatus::Resolved,
+    ]);
+
+    Ticket::factory()->create([
+        'first_response_sla_deadline' => now()->subHour(),
+        'first_response_sla_breached' => false,
+        'first_response_at' => null,
+        'status' => TicketStatus::Closed,
+    ]);
+
+    (new CheckSlaDeadlinesJob)->handle();
+
+    expect(Notification::count())->toBe(0);
+    expect(Ticket::withoutGlobalScopes()->where('first_response_sla_breached', true)->count())->toBe(0);
+});
+
+test('skips first-response breach when no first_response_sla_deadline', function () {
+    Ticket::factory()->create([
+        'first_response_sla_deadline' => null,
+        'first_response_sla_breached' => false,
+        'first_response_at' => null,
+        'status' => TicketStatus::New,
+    ]);
+
+    (new CheckSlaDeadlinesJob)->handle();
+
+    expect(Notification::count())->toBe(0);
+    expect(Ticket::withoutGlobalScopes()->where('first_response_sla_breached', true)->count())->toBe(0);
+});
