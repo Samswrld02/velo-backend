@@ -197,6 +197,112 @@ test('falls back to org-wide policy when inbox has no assigned policy', function
     expect((int) $ticket->created_at->diffInHours($ticket->sla_deadline))->toBe(48);
 });
 
+// --- First-Response SLA Deadline Tests ---
+
+test('sets first_response_sla_deadline based on response_time_hours', function () {
+    SlaPolicy::factory()->create([
+        'organization_id' => $this->org->id,
+        'response_time_hours' => 8,
+        'resolution_time_hours' => 48,
+        'is_active' => true,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Normal,
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->first_response_sla_deadline)->not->toBeNull();
+    expect((int) $ticket->created_at->diffInHours($ticket->first_response_sla_deadline))->toBe(8);
+});
+
+test('uses priority override response_time_hours when present', function () {
+    SlaPolicy::factory()->withPriorityOverrides()->create([
+        'organization_id' => $this->org->id,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Critical,
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->first_response_sla_deadline)->not->toBeNull();
+    expect((int) $ticket->created_at->diffInHours($ticket->first_response_sla_deadline))->toBe(1);
+});
+
+test('falls back to base response_time_hours when no override for priority', function () {
+    SlaPolicy::factory()->create([
+        'organization_id' => $this->org->id,
+        'response_time_hours' => 12,
+        'resolution_time_hours' => 48,
+        'priority_overrides' => [
+            'critical' => ['resolution_time_hours' => 4, 'response_time_hours' => 1],
+        ],
+        'is_active' => true,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Low,
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->first_response_sla_deadline)->not->toBeNull();
+    expect((int) $ticket->created_at->diffInHours($ticket->first_response_sla_deadline))->toBe(12);
+});
+
+test('does not set first_response_sla_deadline when response_time_hours is null', function () {
+    SlaPolicy::factory()->create([
+        'organization_id' => $this->org->id,
+        'response_time_hours' => null,
+        'resolution_time_hours' => 48,
+        'priority_overrides' => [],
+        'is_active' => true,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Normal,
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->first_response_sla_deadline)->toBeNull();
+    expect($ticket->sla_deadline)->not->toBeNull();
+    expect((int) $ticket->created_at->diffInHours($ticket->sla_deadline))->toBe(48);
+});
+
+test('sets both deadlines in a single update when both hours are non-null', function () {
+    SlaPolicy::factory()->create([
+        'organization_id' => $this->org->id,
+        'response_time_hours' => 4,
+        'resolution_time_hours' => 24,
+        'is_active' => true,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Normal,
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->sla_deadline)->not->toBeNull();
+    expect($ticket->first_response_sla_deadline)->not->toBeNull();
+    expect((int) $ticket->created_at->diffInHours($ticket->sla_deadline))->toBe(24);
+    expect((int) $ticket->created_at->diffInHours($ticket->first_response_sla_deadline))->toBe(4);
+});
+
 test('falls back to org-wide policy when inbox-assigned policy is inactive', function () {
     $orgPolicy = SlaPolicy::factory()->create([
         'organization_id' => $this->org->id,
