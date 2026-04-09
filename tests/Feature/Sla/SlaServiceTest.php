@@ -6,6 +6,7 @@ use App\Models\Organization;
 use App\Models\SlaPolicy;
 use App\Models\Ticket;
 use App\Services\SlaService;
+use Carbon\Carbon;
 
 beforeEach(function () {
     $this->service = new SlaService;
@@ -301,6 +302,162 @@ test('sets both deadlines in a single update when both hours are non-null', func
     expect($ticket->first_response_sla_deadline)->not->toBeNull();
     expect((int) $ticket->created_at->diffInHours($ticket->sla_deadline))->toBe(24);
     expect((int) $ticket->created_at->diffInHours($ticket->first_response_sla_deadline))->toBe(4);
+});
+
+// --- Business Hours Tests ---
+
+test('skips non-business hours when business hours configured', function () {
+    Carbon::setTestNow(Carbon::create(2026, 4, 6, 16, 0, 0)); // Monday 16:00
+
+    SlaPolicy::factory()->withBusinessHours()->create([
+        'organization_id' => $this->org->id,
+        'resolution_time_hours' => 2,
+        'is_active' => true,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Normal,
+        'created_at' => now(),
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->sla_deadline)->not->toBeNull();
+    expect($ticket->sla_deadline->format('Y-m-d H:i'))->toBe('2026-04-07 10:00');
+});
+
+test('skips non-working days', function () {
+    Carbon::setTestNow(Carbon::create(2026, 4, 10, 15, 0, 0)); // Friday 15:00
+
+    SlaPolicy::factory()->withBusinessHours()->create([
+        'organization_id' => $this->org->id,
+        'resolution_time_hours' => 4,
+        'is_active' => true,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Normal,
+        'created_at' => now(),
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->sla_deadline)->not->toBeNull();
+    expect($ticket->sla_deadline->format('Y-m-d H:i'))->toBe('2026-04-13 11:00');
+});
+
+test('ticket created before business hours starts at business hours start', function () {
+    Carbon::setTestNow(Carbon::create(2026, 4, 6, 7, 0, 0)); // Monday 07:00
+
+    SlaPolicy::factory()->withBusinessHours()->create([
+        'organization_id' => $this->org->id,
+        'resolution_time_hours' => 8,
+        'is_active' => true,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Normal,
+        'created_at' => now(),
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->sla_deadline)->not->toBeNull();
+    expect($ticket->sla_deadline->format('Y-m-d H:i'))->toBe('2026-04-06 17:00');
+});
+
+test('ticket created after business hours moves deadline to next working day', function () {
+    Carbon::setTestNow(Carbon::create(2026, 4, 10, 18, 0, 0)); // Friday 18:00
+
+    SlaPolicy::factory()->withBusinessHours()->create([
+        'organization_id' => $this->org->id,
+        'resolution_time_hours' => 4,
+        'is_active' => true,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Normal,
+        'created_at' => now(),
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->sla_deadline)->not->toBeNull();
+    expect($ticket->sla_deadline->format('Y-m-d H:i'))->toBe('2026-04-13 13:00');
+});
+
+test('falls back to wall clock when business hours fields are null', function () {
+    Carbon::setTestNow(Carbon::create(2026, 4, 10, 18, 0, 0)); // Friday 18:00
+
+    SlaPolicy::factory()->create([
+        'organization_id' => $this->org->id,
+        'resolution_time_hours' => 4,
+        'is_active' => true,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Normal,
+        'created_at' => now(),
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->sla_deadline)->not->toBeNull();
+    expect($ticket->sla_deadline->format('Y-m-d H:i'))->toBe('2026-04-10 22:00');
+});
+
+test('priority overrides respect business hours', function () {
+    Carbon::setTestNow(Carbon::create(2026, 4, 10, 15, 0, 0)); // Friday 15:00
+
+    SlaPolicy::factory()->withBusinessHours()->withPriorityOverrides()->create([
+        'organization_id' => $this->org->id,
+        'is_active' => true,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Critical,
+        'created_at' => now(),
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->sla_deadline)->not->toBeNull();
+    expect($ticket->sla_deadline->format('Y-m-d H:i'))->toBe('2026-04-13 11:00');
+});
+
+test('business hours also applies to first response deadline', function () {
+    Carbon::setTestNow(Carbon::create(2026, 4, 10, 16, 0, 0)); // Friday 16:00
+
+    SlaPolicy::factory()->withBusinessHours()->create([
+        'organization_id' => $this->org->id,
+        'response_time_hours' => 4,
+        'resolution_time_hours' => 24,
+        'is_active' => true,
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'priority' => TicketPriority::Normal,
+        'created_at' => now(),
+    ]);
+
+    $this->service->calculateDeadline($ticket);
+
+    $ticket->refresh();
+    expect($ticket->first_response_sla_deadline)->not->toBeNull();
+    expect($ticket->first_response_sla_deadline->format('Y-m-d H:i'))->toBe('2026-04-13 12:00');
 });
 
 test('falls back to org-wide policy when inbox-assigned policy is inactive', function () {

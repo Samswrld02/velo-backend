@@ -25,6 +25,10 @@ class StoreSlaPolicyRequest extends FormRequest
             'priority_overrides.*.response_time_hours' => ['nullable', 'integer', 'min:1'],
             'priority_overrides.*.resolution_time_hours' => ['nullable', 'integer', 'min:1'],
             'is_active' => ['sometimes', 'boolean'],
+            'business_hours_start' => ['nullable', 'string', 'regex:/^\d{2}:\d{2}$/', 'required_with:business_hours_end,working_days'],
+            'business_hours_end' => ['nullable', 'string', 'regex:/^\d{2}:\d{2}$/', 'required_with:business_hours_start'],
+            'working_days' => ['nullable', 'array', 'required_with:business_hours_start'],
+            'working_days.*' => ['integer', 'between:1,7'],
         ];
     }
 }
