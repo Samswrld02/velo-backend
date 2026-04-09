@@ -11,6 +11,7 @@ use App\Models\Organization;
 use App\Models\Ticket;
 use App\Models\TicketAssignee;
 use App\Models\User;
+use App\Services\AutomationActionExecutorService;
 use App\Services\PostmarkService;
 use App\Services\TemplateVariableService;
 use Illuminate\Support\Facades\DB;
@@ -46,8 +47,7 @@ beforeEach(function (): void {
 function runAutomationJob(string $inboxId, string $eventType, string $ticketId): void
 {
     (new ExecuteAutomationRulesJob($inboxId, $eventType, $ticketId))->handle(
-        app(PostmarkService::class),
-        app(TemplateVariableService::class),
+        app(AutomationActionExecutorService::class),
     );
 }
 
@@ -250,9 +250,13 @@ test('logs failure and continues on error', function (): void {
         ->with('support@test.com', 'success@example.com', Mockery::any(), Mockery::any())
         ->andReturn(['MessageID' => 'success-id']);
 
-    (new ExecuteAutomationRulesJob($this->inbox->id, 'ticket_created', $this->ticket->id))->handle(
+    $executor = new AutomationActionExecutorService(
         $postmarkService,
         app(TemplateVariableService::class),
+    );
+
+    (new ExecuteAutomationRulesJob($this->inbox->id, 'ticket_created', $this->ticket->id))->handle(
+        $executor,
     );
 
     $this->assertDatabaseCount('automation_execution_log', 2);

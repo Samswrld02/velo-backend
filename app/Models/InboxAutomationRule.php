@@ -23,6 +23,8 @@ class InboxAutomationRule extends Model
         'event_type',
         'is_active',
         'conditions',
+        'schedule_type',
+        'schedule_value',
     ];
 
     /**
@@ -33,6 +35,7 @@ class InboxAutomationRule extends Model
         return [
             'is_active' => 'boolean',
             'conditions' => 'array',
+            'schedule_value' => 'integer',
         ];
     }
 
