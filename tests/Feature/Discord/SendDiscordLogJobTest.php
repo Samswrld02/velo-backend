@@ -6,7 +6,9 @@ use App\Models\Inbox;
 use App\Models\Organization;
 use App\Models\Ticket;
 use App\Services\DiscordService;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 beforeEach(function (): void {
     Http::fake(['*' => Http::response([], 204)]);
@@ -123,7 +125,7 @@ it('completes without exception when webhook returns error', function (): void {
     Http::assertSentCount(2);
 });
 
-it('sends new ticket embed with correct structure', function (): void {
+it('sends new ticket embed with correct structure and Dutch labels', function (): void {
     (new SendDiscordLogJob(
         $this->inbox->id,
         $this->ticket->id,
@@ -136,11 +138,18 @@ it('sends new ticket embed with correct structure', function (): void {
         }
 
         $data = $request->data();
+        $fields = $data['embeds'][0]['fields'] ?? [];
 
         return isset($data['embeds'][0])
             && $data['embeds'][0]['title'] === '🎫 Nieuw support bericht'
             && str_contains($data['embeds'][0]['description'], $this->ticket->subject)
-            && $data['embeds'][0]['fields'][0]['value'] === 'Jan de Vries'
+            && $fields[0]['name'] === 'Van'
+            && $fields[0]['value'] === 'Jan de Vries'
+            && $fields[0]['inline'] === true
+            && $fields[1]['name'] === 'Prioriteit'
+            && $fields[1]['inline'] === true
+            && $fields[2]['name'] === 'Inbox'
+            && $fields[2]['inline'] === true
             && isset($data['components'][0]['components'][0]['label'])
             && $data['components'][0]['components'][0]['label'] === 'Open Ticket';
     });
@@ -198,4 +207,40 @@ it('sends activity log with correct Dutch event descriptions', function (): void
             && str_contains($data['embeds'][0]['description'], 'Medewerker toegevoegd: **Pieter**')
             && $data['embeds'][0]['fields'][0]['value'] === 'Admin';
     });
+});
+
+it('logs warning when webhook returns non-2xx response', function (): void {
+    Http::swap(new Factory);
+    Http::fake(['*' => Http::response(['error' => 'rate limited'], 429)]);
+    Log::spy();
+
+    (new SendDiscordLogJob(
+        $this->inbox->id,
+        $this->ticket->id,
+        'ticket_created',
+    ))->handle(app(DiscordService::class));
+
+    Log::shouldHaveReceived('warning')
+        ->withArgs(fn (string $message, array $context) => $message === 'Discord webhook returned non-2xx response'
+            && $context['status'] === 429);
+});
+
+it('logs error when job fails via failed method', function (): void {
+    Log::spy();
+
+    $job = new SendDiscordLogJob(
+        $this->inbox->id,
+        $this->ticket->id,
+        'status_changed',
+        ['oldStatus' => 'new', 'newStatus' => 'in_progress'],
+    );
+
+    $job->failed(new RuntimeException('Connection timed out'));
+
+    Log::shouldHaveReceived('error')
+        ->withArgs(fn (string $message, array $context) => $message === 'SendDiscordLogJob failed'
+            && $context['inbox_id'] === $this->inbox->id
+            && $context['ticket_id'] === $this->ticket->id
+            && $context['event_type'] === 'status_changed'
+            && $context['exception'] === 'Connection timed out');
 });

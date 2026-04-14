@@ -96,9 +96,9 @@ class DiscordService
                     'description' => "**#{$ticket->ticket_number} — {$ticket->subject}**",
                     'color' => $this->hexToDecimal($brandColor),
                     'fields' => [
-                        ['name' => 'From', 'value' => $contactName],
-                        ['name' => 'Priority', 'value' => $priority],
-                        ['name' => 'Inbox', 'value' => $inbox->name],
+                        ['name' => 'Van', 'value' => $contactName, 'inline' => true],
+                        ['name' => 'Prioriteit', 'value' => $priority, 'inline' => true],
+                        ['name' => 'Inbox', 'value' => $inbox->name, 'inline' => true],
                     ],
                     'footer' => ['text' => now()->format('d-m-Y H:i')],
                     'url' => $ticketUrl,
@@ -228,7 +228,14 @@ class DiscordService
     private function sendWebhook(string $url, array $payload): void
     {
         try {
-            Http::post($url, $payload);
+            $response = Http::post($url, $payload);
+
+            if (! $response->successful()) {
+                Log::warning('Discord webhook returned non-2xx response', [
+                    'status' => $response->status(),
+                    'body' => mb_substr($response->body(), 0, 200),
+                ]);
+            }
         } catch (\Throwable $e) {
             Log::error('Discord webhook failed: '.$e->getMessage(), [
                 'url' => $url,
