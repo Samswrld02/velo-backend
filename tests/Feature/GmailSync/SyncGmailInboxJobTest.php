@@ -534,12 +534,14 @@ test('dispatches SendDiscordLogJob when discord_log_webhook_url is set', functio
 
     (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
+    app()->terminate();
+
     Queue::assertPushed(SendDiscordLogJob::class, function ($job) use ($inbox) {
         return $job->inboxId === $inbox->id && $job->eventType === 'ticket_created';
     });
 });
 
-test('does NOT dispatch SendDiscordLogJob when no webhook', function () {
+test('dispatches SendDiscordLogJob for ticket_created via ActivityLog observer', function () {
     $inbox = createGmailInbox();
     $msg = fakeGmailMessage();
 
@@ -547,7 +549,55 @@ test('does NOT dispatch SendDiscordLogJob when no webhook', function () {
 
     (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
-    Queue::assertNotPushed(SendDiscordLogJob::class);
+    app()->terminate();
+
+    Queue::assertPushed(SendDiscordLogJob::class, function ($job) {
+        return $job->eventType === 'ticket_created';
+    });
+});
+
+test('dispatches SendDiscordLogJob with customer_replied when reply to existing ticket', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+        'name' => 'Jan de Vries',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+        'gmail_thread_id' => 'existing-thread',
+    ]);
+
+    $msg = fakeGmailMessage([
+        'id' => 'reply-msg-id',
+        'threadId' => 'existing-thread',
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'Jan de Vries <jan@example.com>'],
+                ['name' => 'Subject', 'value' => 'Re: Follow up'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Follow up reply</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    app()->terminate();
+
+    Queue::assertPushed(SendDiscordLogJob::class, function ($job) use ($inbox, $ticket) {
+        return $job->inboxId === $inbox->id
+            && $job->ticketId === $ticket->id
+            && $job->eventType === 'customer_replied'
+            && ($job->details['senderName'] ?? null) === 'Jan de Vries';
+    });
 });
 
 // --- Dedup & SENT Skip ---

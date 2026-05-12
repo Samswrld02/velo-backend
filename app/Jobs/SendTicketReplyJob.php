@@ -147,11 +147,6 @@ class SendTicketReplyJob implements ShouldQueue
         // fails after a successful send, the sentinel remains set, preventing
         // duplicate delivery on retry.
         $message->update(['gmail_message_id' => $providerMessageId]);
-
-        SendDiscordLogJob::dispatch($inbox->id, $ticket->id, 'reply_sent', [
-            'recipientEmail' => $contact->email,
-            'recipientName' => $contact->name,
-        ]);
     }
 
     public function failed(\Throwable $exception): void

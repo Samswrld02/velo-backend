@@ -209,16 +209,10 @@ it('uses rfc_message_id for Gmail threading instead of fetching metadata', funct
     });
 });
 
-it('dispatches SendDiscordLogJob after successful send', function (): void {
+it('does not dispatch SendDiscordLogJob directly (Discord is triggered by ActivityLog observer in the controller)', function (): void {
     runJob($this->message, $this->organization->id);
 
-    Bus::assertDispatched(SendDiscordLogJob::class, function ($job) {
-        return $job->inboxId === $this->inbox->id
-            && $job->ticketId === $this->ticket->id
-            && $job->eventType === 'reply_sent'
-            && $job->details['recipientEmail'] === 'jan@example.com'
-            && $job->details['recipientName'] === 'Jan de Vries';
-    });
+    Bus::assertNotDispatched(SendDiscordLogJob::class);
 });
 
 it('throws when Postmark returns non-200', function (): void {

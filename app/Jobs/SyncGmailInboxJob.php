@@ -10,6 +10,7 @@ use App\Enums\TicketStatus;
 use App\Enums\TicketType;
 use App\Events\MessageCreated;
 use App\Events\TicketUpdated;
+use App\Models\ActivityLog;
 use App\Models\Contact;
 use App\Models\Inbox;
 use App\Models\Notification;
@@ -379,10 +380,18 @@ class SyncGmailInboxJob implements ShouldQueue
         $eventType = $isNewTicket ? 'ticket_created' : 'message_added';
         ExecuteAutomationRulesJob::dispatch($inbox->id, $eventType, $ticket->id);
 
-        // Dispatch Discord log for new tickets
-        if ($inbox->discord_log_webhook_url && $isNewTicket) {
-            SendDiscordLogJob::dispatch($inbox->id, $ticket->id, 'ticket_created');
-        }
+        // Log activity (observer dispatches Discord)
+        ActivityLog::create([
+            'organization_id' => $inbox->organization_id,
+            'inbox_id' => $inbox->id,
+            'ticket_id' => $ticket->id,
+            'ticket_number' => $ticket->ticket_number,
+            'ticket_subject' => $ticket->subject,
+            'event_type' => $isNewTicket ? 'ticket_created' : 'customer_replied',
+            'actor_name' => $contact->name,
+            'actor_id' => null,
+            'details' => $isNewTicket ? [] : ['senderName' => $contact->name],
+        ]);
 
         // Process Trello email commands
         $this->processTrelloCommands($contact, $ticket, $inbox, $subject, $body);

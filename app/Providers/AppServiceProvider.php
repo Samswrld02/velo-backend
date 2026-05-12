@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Enums\ErrorCode;
+use App\Models\ActivityLog;
 use App\Models\Contact;
 use App\Models\CrmActivity;
 use App\Models\CrmDeal;
@@ -18,6 +19,7 @@ use App\Models\SlaPolicy;
 use App\Models\Ticket;
 use App\Models\TicketTag;
 use App\Models\User;
+use App\Observers\ActivityLogObserver;
 use App\Observers\OrganizationObserver;
 use App\Observers\TicketNumberObserver;
 use App\Policies\AutomationRulePolicy;
@@ -62,6 +64,7 @@ class AppServiceProvider extends ServiceProvider
     {
         JsonResource::withoutWrapping();
 
+        ActivityLog::observe(ActivityLogObserver::class);
         Organization::observe(OrganizationObserver::class);
         Ticket::observe(TicketNumberObserver::class);
 

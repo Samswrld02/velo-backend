@@ -14,7 +14,6 @@ use App\Http\Controllers\Api\V1\CrmPipelineController;
 use App\Http\Controllers\Api\V1\CrmPipelineStageController;
 use App\Http\Controllers\Api\V1\DashboardController;
 use App\Http\Controllers\Api\V1\DiscordHookController;
-use App\Http\Controllers\Api\V1\DiscordLogController;
 use App\Http\Controllers\Api\V1\EmailBlockPatternController;
 use App\Http\Controllers\Api\V1\EmailTemplateController;
 use App\Http\Controllers\Api\V1\ExportController;
@@ -167,7 +166,6 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::apiResource('automation-rules/{rule}/actions', AutomationActionController::class)->except(['show']);
             // Discord (BE-24)
             Route::patch('inboxes/{inbox}/discord', [DiscordHookController::class, 'update'])->name('inboxes.discord');
-            Route::post('discord-log', [DiscordLogController::class, 'store'])->name('discord-log.store');
             // Trello (BE-25)
             Route::get('trello/oauth-url', [TrelloController::class, 'oauthUrl'])->name('trello.oauth-url');
             Route::get('trello/boards', [TrelloController::class, 'boards'])->name('trello.boards');

@@ -152,18 +152,58 @@ test('dispatches SendDiscordLogJob when discord_log_webhook_url is set', functio
 
     (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
 
+    app()->terminate();
+
     Queue::assertPushed(SendDiscordLogJob::class, function ($job) use ($inbox) {
         return $job->inboxId === $inbox->id && $job->eventType === 'ticket_created';
     });
 });
 
-test('does NOT dispatch SendDiscordLogJob when no webhook', function () {
+test('dispatches SendDiscordLogJob for ticket_created via ActivityLog observer', function () {
     createPostmarkInbox();
     $payload = fakePostmarkPayload();
 
     (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
 
-    Queue::assertNotPushed(SendDiscordLogJob::class);
+    app()->terminate();
+
+    Queue::assertPushed(SendDiscordLogJob::class, function ($job) {
+        return $job->eventType === 'ticket_created';
+    });
+});
+
+test('dispatches SendDiscordLogJob with customer_replied when reply to existing ticket', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+        'name' => 'Jan de Vries',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "Re: [Ticket #{$ticket->ticket_number}] Follow up",
+        'From' => 'jan@example.com',
+        'FromName' => 'Jan de Vries',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    app()->terminate();
+
+    Queue::assertPushed(SendDiscordLogJob::class, function ($job) use ($inbox, $ticket) {
+        return $job->inboxId === $inbox->id
+            && $job->ticketId === $ticket->id
+            && $job->eventType === 'customer_replied'
+            && ($job->details['senderName'] ?? null) === 'Jan de Vries';
+    });
 });
 
 // --- Subject Handling ---

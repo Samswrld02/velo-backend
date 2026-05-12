@@ -227,6 +227,18 @@ class HandlePostmarkInboundJob implements ShouldQueue
         TicketUpdated::dispatch($ticket->id, $inbox->organization_id, 'updated');
 
         ExecuteAutomationRulesJob::dispatch($inbox->id, 'message_added', $ticket->id);
+
+        ActivityLog::create([
+            'organization_id' => $inbox->organization_id,
+            'inbox_id' => $inbox->id,
+            'ticket_id' => $ticket->id,
+            'ticket_number' => $ticket->ticket_number,
+            'ticket_subject' => $ticket->subject,
+            'event_type' => 'customer_replied',
+            'actor_name' => $contact->name,
+            'actor_id' => null,
+            'details' => ['senderName' => $contact->name],
+        ]);
     }
 
     private function createNewTicket(
@@ -301,9 +313,6 @@ class HandlePostmarkInboundJob implements ShouldQueue
 
         ExecuteAutomationRulesJob::dispatch($inbox->id, 'ticket_created', $ticket->id);
 
-        if ($inbox->discord_log_webhook_url) {
-            SendDiscordLogJob::dispatch($inbox->id, $ticket->id, 'ticket_created');
-        }
     }
 
     /**

@@ -43,13 +43,30 @@ class TicketMessageController extends Controller
 
         $validated = $request->validated();
 
+        $user = $request->user();
+        $organizationId = app('current_organization_id');
+
         $message = $ticket->messages()->create([
             'author_type' => $validated['author_type'],
-            'author_id' => $request->user()->id,
+            'author_id' => $user->id,
             'visibility' => $validated['visibility'],
             'body' => $this->sanitizer->sanitize($validated['body']),
             'in_reply_to_message_id' => $validated['in_reply_to_message_id'] ?? null,
         ]);
+
+        if ($validated['visibility'] === MessageVisibility::Internal->value) {
+            ActivityLog::create([
+                'organization_id' => $organizationId,
+                'inbox_id' => $ticket->inbox_id,
+                'ticket_id' => $ticket->id,
+                'ticket_number' => $ticket->ticket_number,
+                'ticket_subject' => $ticket->subject,
+                'event_type' => 'note_added',
+                'actor_name' => $user->name,
+                'actor_id' => $user->id,
+                'details' => [],
+            ]);
+        }
 
         MessageCreated::dispatch($message->id, $ticket->id, $ticket->organization_id);
 

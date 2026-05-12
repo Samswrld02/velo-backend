@@ -163,6 +163,17 @@ class TicketController extends Controller
             $validated = array_merge($validated, $this->statusTimestamps($newStatus, $ticket));
         }
 
+        $classifiableFields = ['priority', 'type', 'category', 'tags'];
+        $incomingClassifiable = array_intersect(array_keys($validated), $classifiableFields);
+        $overriddenFields = array_values(array_intersect($incomingClassifiable, $ticket->ai_classified_fields ?? []));
+        if ($incomingClassifiable !== []) {
+            $remaining = array_values(array_diff($ticket->ai_classified_fields ?? [], $incomingClassifiable));
+            $validated['ai_classified_fields'] = $remaining ?: null;
+            if ($validated['ai_classified_fields'] === null) {
+                $validated['ai_classified'] = false;
+            }
+        }
+
         $ticket->update($validated);
         $ticket->refresh();
 
@@ -176,6 +187,20 @@ class TicketController extends Controller
                 'actor_name' => $user->name,
                 'actor_id' => $user->id,
             ]));
+        }
+
+        if ($overriddenFields !== []) {
+            ActivityLog::create([
+                'organization_id' => $organizationId,
+                'inbox_id' => $ticket->inbox_id,
+                'ticket_id' => $ticket->id,
+                'ticket_number' => $ticket->ticket_number,
+                'ticket_subject' => $ticket->subject,
+                'event_type' => 'classification_overridden',
+                'actor_name' => $user->name,
+                'actor_id' => $user->id,
+                'details' => ['fields' => array_values($overriddenFields)],
+            ]);
         }
 
         TicketUpdated::dispatch($ticket->id, $ticket->organization_id, 'updated');
@@ -203,7 +228,7 @@ class TicketController extends Controller
         return new TicketResource($ticket);
     }
 
-    public function destroy(Ticket $ticket): Response
+    public function destroy(Request $request, Ticket $ticket): Response
     {
         $this->ensureOrganizationScope($ticket);
         $this->authorize('delete', $ticket);
@@ -211,6 +236,19 @@ class TicketController extends Controller
         // Capture identifiers before deletion — event uses scalar IDs, not the model
         $ticketId = $ticket->id;
         $organizationId = $ticket->organization_id;
+        $user = $request->user();
+
+        ActivityLog::create([
+            'organization_id' => $organizationId,
+            'inbox_id' => $ticket->inbox_id,
+            'ticket_id' => $ticketId,
+            'ticket_number' => $ticket->ticket_number,
+            'ticket_subject' => $ticket->subject,
+            'event_type' => 'ticket_deleted',
+            'actor_name' => $user->name,
+            'actor_id' => $user->id,
+            'details' => [],
+        ]);
 
         $ticket->delete();
 

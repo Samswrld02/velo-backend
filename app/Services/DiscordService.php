@@ -11,21 +11,26 @@ use Illuminate\Support\Facades\Log;
 class DiscordService
 {
     /**
-     * @var array<string, array{emoji: string, title: string}>
+     * @var array<string, array{emoji: string, title: string, color: int}>
      */
     private const EVENT_CONFIG = [
-        'ticket_created' => ['emoji' => '🎫', 'title' => 'Nieuw ticket aangemaakt'],
-        'status_changed' => ['emoji' => '🔄', 'title' => 'Status gewijzigd'],
-        'priority_changed' => ['emoji' => '⚡', 'title' => 'Prioriteit gewijzigd'],
-        'assignee_added' => ['emoji' => '👤', 'title' => 'Medewerker toegevoegd'],
-        'assignee_removed' => ['emoji' => '👤', 'title' => 'Medewerker verwijderd'],
-        'tag_added' => ['emoji' => '🏷️', 'title' => 'Tag toegevoegd'],
-        'tag_removed' => ['emoji' => '🏷️', 'title' => 'Tag verwijderd'],
-        'reply_sent' => ['emoji' => '💬', 'title' => 'Reactie verzonden'],
-        'contact_changed' => ['emoji' => '📇', 'title' => 'Contact gewijzigd'],
-        'trello_board_connected' => ['emoji' => '📋', 'title' => 'Trello board gekoppeld'],
-        'trello_board_disconnected' => ['emoji' => '🔗', 'title' => 'Trello board ontkoppeld'],
-        'trello_card_created' => ['emoji' => '🃏', 'title' => 'Trello kaart aangemaakt'],
+        'ticket_created' => ['emoji' => '🎫', 'title' => 'Nieuw ticket',                       'color' => 0x00D26A],
+        'ticket_deleted' => ['emoji' => '🗑️', 'title' => 'Ticket verwijderd',                  'color' => 0xE74C3C],
+        'ticket_restored' => ['emoji' => '♻️', 'title' => 'Ticket hersteld',                    'color' => 0x2ECC71],
+        'ticket_merged' => ['emoji' => '🔀', 'title' => 'Ticket samengevoegd',                'color' => 0x9B59B6],
+        'tickets_merged_into' => ['emoji' => '🧲', 'title' => 'Tickets samengevoegd in dit ticket', 'color' => 0x9B59B6],
+        'customer_replied' => ['emoji' => '💬', 'title' => 'Klant heeft gereageerd',             'color' => 0x5865F2],
+        'status_changed' => ['emoji' => '🔄', 'title' => 'Status gewijzigd',                   'color' => 0xFFA500],
+        'priority_changed' => ['emoji' => '⚡', 'title' => 'Prioriteit gewijzigd',               'color' => 0xFEE75C],
+        'assignee_added' => ['emoji' => '👤', 'title' => 'Medewerker toegevoegd',              'color' => 0x00CED1],
+        'assignee_removed' => ['emoji' => '🚪', 'title' => 'Medewerker verwijderd',              'color' => 0x747F8D],
+        'assignees_removed' => ['emoji' => '🚪', 'title' => 'Medewerkers verwijderd',             'color' => 0x747F8D],
+        'tag_added' => ['emoji' => '🏷️', 'title' => 'Tag toegevoegd',                    'color' => 0x9B59B6],
+        'tag_removed' => ['emoji' => '🗑️', 'title' => 'Tag verwijderd',                     'color' => 0x747F8D],
+        'reply_sent' => ['emoji' => '📤', 'title' => 'Reactie verzonden',                  'color' => 0x2ECC71],
+        'note_added' => ['emoji' => '📝', 'title' => 'Notitie toegevoegd',                 'color' => 0x3498DB],
+        'classification_overridden' => ['emoji' => '✏️', 'title' => 'AI-classificatie overschreven',     'color' => 0xFEE75C],
+        'bulk_operation_reverted' => ['emoji' => '⏪', 'title' => 'Bulk-actie teruggedraaid',           'color' => 0x747F8D],
     ];
 
     /**
@@ -86,22 +91,34 @@ class DiscordService
     {
         $brandColor = $organization->brand_colors['primary'] ?? '#4acd81';
         $contactName = $ticket->requester?->name ?? 'Onbekend';
-        $priority = self::PRIORITY_LABELS[$ticket->priority?->value ?? 'normal'] ?? 'Normaal';
+        $contactEmail = $ticket->requester?->email ?? '';
+        $priorityValue = $ticket->priority?->value ?? 'normal';
+        $priority = self::PRIORITY_LABELS[$priorityValue] ?? 'Normaal';
+        $priorityEmoji = match ($priorityValue) {
+            'critical' => '🔴',
+            'high' => '🟠',
+            'normal' => '🟡',
+            default => '🟢',
+        };
         $ticketUrl = $this->getTicketUrl($ticket->id);
 
         return [
             'embeds' => [
                 [
-                    'title' => '🎫 Nieuw support bericht',
-                    'description' => "**#{$ticket->ticket_number} — {$ticket->subject}**",
+                    'author' => [
+                        'name' => "Velo Helpdesk · {$inbox->name}",
+                    ],
+                    'title' => "🎫  Ticket #{$ticket->ticket_number}",
+                    'url' => $ticketUrl,
+                    'description' => "### {$ticket->subject}",
                     'color' => $this->hexToDecimal($brandColor),
                     'fields' => [
-                        ['name' => 'From', 'value' => $contactName],
-                        ['name' => 'Priority', 'value' => $priority],
-                        ['name' => 'Inbox', 'value' => $inbox->name],
+                        ['name' => '👤  Van',       'value' => $contactEmail ? "{$contactName}\n`{$contactEmail}`" : $contactName, 'inline' => true],
+                        ['name' => "{$priorityEmoji}  Prioriteit", 'value' => $priority, 'inline' => true],
+                        ['name' => '📥  Inbox',     'value' => $inbox->name, 'inline' => true],
                     ],
-                    'footer' => ['text' => now()->format('d-m-Y H:i')],
-                    'url' => $ticketUrl,
+                    'footer' => ['text' => 'Velo Helpdesk'],
+                    'timestamp' => now()->toISOString(),
                 ],
             ],
             'components' => [
@@ -111,7 +128,7 @@ class DiscordService
                         [
                             'type' => 2,
                             'style' => 5,
-                            'label' => 'Open Ticket',
+                            'label' => '📂  Open Ticket',
                             'url' => $ticketUrl,
                         ],
                     ],
@@ -132,8 +149,7 @@ class DiscordService
         string $actorName,
         array $details,
     ): array {
-        $config = self::EVENT_CONFIG[$eventType] ?? ['emoji' => '📌', 'title' => $eventType];
-        $brandColor = $organization->brand_colors['primary'] ?? '#4acd81';
+        $config = self::EVENT_CONFIG[$eventType] ?? ['emoji' => '📌', 'title' => $eventType, 'color' => 0x747F8D];
         $description = $this->buildEventDescription($eventType, $details, $ticket);
         $ticketUrl = $this->getTicketUrl($ticket->id);
 
@@ -141,20 +157,37 @@ class DiscordService
         $isCriticalPriority = $eventType === 'priority_changed' && ($details['newPriority'] ?? '') === 'critical';
         $isCritical = $isCriticalTag || $isCriticalPriority;
 
-        $embedColor = $isCritical ? 16711680 : $this->hexToDecimal($brandColor);
+        $embedColor = $isCritical ? 0xFF0000 : ($config['color'] ?? 0x747F8D);
 
         $payload = [
             'embeds' => [
                 [
+                    'author' => [
+                        'name' => "Velo Helpdesk · {$inbox->name}",
+                    ],
                     'title' => "{$config['emoji']} {$config['title']}",
+                    'url' => $ticketUrl,
                     'description' => "**#{$ticket->ticket_number} — {$ticket->subject}**\n\n{$description}",
                     'color' => $embedColor,
                     'fields' => [
-                        ['name' => 'Door', 'value' => $actorName ?: '-', 'inline' => true],
-                        ['name' => 'Inbox', 'value' => $inbox->name, 'inline' => true],
+                        ['name' => '👤  Door', 'value' => $actorName ?: '-', 'inline' => true],
+                        ['name' => '📥  Inbox', 'value' => $inbox->name, 'inline' => true],
                     ],
-                    'footer' => ['text' => now()->format('d-m-Y H:i')],
-                    'url' => $ticketUrl,
+                    'footer' => ['text' => 'Velo Helpdesk'],
+                    'timestamp' => now()->toISOString(),
+                ],
+            ],
+            'components' => [
+                [
+                    'type' => 1,
+                    'components' => [
+                        [
+                            'type' => 2,
+                            'style' => 5,
+                            'label' => '📂  Open Ticket',
+                            'url' => $ticketUrl,
+                        ],
+                    ],
                 ],
             ],
         ];
@@ -185,6 +218,14 @@ class DiscordService
                 $details['contactName'] ?? $ticket->requester?->name ?? 'Onbekend',
                 self::PRIORITY_LABELS[$details['priority'] ?? $ticket->priority?->value ?? 'normal'] ?? 'Normaal',
             ),
+            'ticket_deleted' => sprintf('Ticket verwijderd door: **%s**', $details['actorName'] ?? '-'),
+            'ticket_restored' => sprintf('Ticket hersteld door: **%s**', $details['actorName'] ?? '-'),
+            'ticket_merged' => sprintf('Samengevoegd met ticket **#%s**', $details['targetTicketNumber'] ?? '-'),
+            'tickets_merged_into' => sprintf(
+                '%d ticket(s) samengevoegd in dit ticket',
+                $details['mergedCount'] ?? 0,
+            ),
+            'customer_replied' => sprintf('Reactie ontvangen van: **%s**', $details['senderName'] ?? '-'),
             'status_changed' => sprintf(
                 'Status: **%s** → **%s**',
                 self::STATUS_LABELS[$details['oldStatus'] ?? ''] ?? ($details['oldStatus'] ?? '-'),
@@ -196,18 +237,16 @@ class DiscordService
                 self::PRIORITY_LABELS[$details['newPriority'] ?? ''] ?? ($details['newPriority'] ?? '-'),
             ),
             'assignee_added' => sprintf('Medewerker toegevoegd: **%s**', $details['assigneeName'] ?? '-'),
-            'assignee_removed' => sprintf('Medewerker verwijderd: **%s**', $details['assigneeName'] ?? '-'),
+            'assignee_removed', 'assignees_removed' => sprintf('Medewerker(s) verwijderd: **%s**', $details['assigneeName'] ?? '-'),
             'tag_added' => sprintf('Tag toegevoegd: **%s**', $details['tagName'] ?? '-'),
             'tag_removed' => sprintf('Tag verwijderd: **%s**', $details['tagName'] ?? '-'),
-            'reply_sent' => sprintf('Reactie verzonden naar: **%s**', $details['recipientName'] ?? '-'),
-            'contact_changed' => sprintf('Contact gewijzigd naar: **%s**', $details['newContactName'] ?? '-'),
-            'trello_board_connected' => sprintf('Trello board gekoppeld: **%s**', $details['boardName'] ?? '-'),
-            'trello_board_disconnected' => sprintf('Trello board ontkoppeld: **%s**', $details['boardName'] ?? '-'),
-            'trello_card_created' => sprintf(
-                "Kaart aangemaakt: **%s**\nIn lijst: **%s**",
-                $details['cardTitle'] ?? '-',
-                $details['listName'] ?? '-',
+            'reply_sent' => sprintf('Reactie verzonden naar: **%s**', $details['recipientName'] ?? $details['recipientEmail'] ?? '-'),
+            'note_added' => 'Interne notitie toegevoegd.',
+            'classification_overridden' => sprintf(
+                'AI-velden handmatig gewijzigd: **%s**',
+                implode(', ', (array) ($details['fields'] ?? [])),
             ),
+            'bulk_operation_reverted' => 'Bulk-actie teruggedraaid.',
             default => $eventType,
         };
     }
