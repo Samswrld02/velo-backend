@@ -10,6 +10,7 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Support\Facades\Log;
 
 class CheckSlaDeadlinesJob implements ShouldQueue
 {
@@ -17,7 +18,22 @@ class CheckSlaDeadlinesJob implements ShouldQueue
 
     public int $timeout = 300;
 
-    public int $tries = 1;
+    public int $tries = 3;
+
+    /**
+     * @return array<int, int>
+     */
+    public function backoff(): array
+    {
+        return [30, 60];
+    }
+
+    public function failed(\Throwable $exception): void
+    {
+        Log::critical('CheckSlaDeadlinesJob permanently failed', [
+            'error' => $exception->getMessage(),
+        ]);
+    }
 
     public function handle(): void
     {
@@ -28,6 +44,7 @@ class CheckSlaDeadlinesJob implements ShouldQueue
             ->whereNotIn('status', [
                 TicketStatus::Resolved->value,
                 TicketStatus::Closed->value,
+                TicketStatus::WaitingForCustomer->value,
             ])
             ->chunkById(100, function ($tickets): void {
                 foreach ($tickets as $ticket) {
@@ -58,6 +75,7 @@ class CheckSlaDeadlinesJob implements ShouldQueue
             ->whereNotIn('status', [
                 TicketStatus::Resolved->value,
                 TicketStatus::Closed->value,
+                TicketStatus::WaitingForCustomer->value,
             ])
             ->chunkById(100, function ($tickets): void {
                 foreach ($tickets as $ticket) {
@@ -75,6 +93,36 @@ class CheckSlaDeadlinesJob implements ShouldQueue
                     Ticket::withoutGlobalScopes()
                         ->where('id', $ticket->id)
                         ->update(['sla_warning_sent_at' => now()]);
+                }
+            });
+
+        // Phase 3: First-response SLA breach detection
+        Ticket::withoutGlobalScopes()
+            ->with('requester')
+            ->where('first_response_sla_deadline', '<', now())
+            ->where('first_response_sla_breached', false)
+            ->whereNull('first_response_at')
+            ->whereNotIn('status', [
+                TicketStatus::Resolved->value,
+                TicketStatus::Closed->value,
+                TicketStatus::WaitingForCustomer->value,
+            ])
+            ->chunkById(100, function ($tickets): void {
+                foreach ($tickets as $ticket) {
+                    Ticket::withoutGlobalScopes()
+                        ->where('id', $ticket->id)
+                        ->update(['first_response_sla_breached' => true]);
+
+                    Notification::create([
+                        'inbox_id' => $ticket->inbox_id,
+                        'ticket_id' => $ticket->id,
+                        'type' => 'sla_first_response_breached',
+                        'customer_name' => $ticket->requester?->name ?? '',
+                        'subject' => $ticket->subject,
+                        'ticket_number' => $ticket->ticket_number,
+                    ]);
+
+                    TicketUpdated::dispatch($ticket->id, $ticket->organization_id, 'updated');
                 }
             });
     }

@@ -14,6 +14,8 @@ enum ErrorCode: string
     case InvalidCredentials = 'INVALID_CREDENTIALS';
     case AccountDeactivated = 'ACCOUNT_DEACTIVATED';
     case RateLimitExceeded = 'RATE_LIMIT_EXCEEDED';
+    case InvalidPasswordResetToken = 'INVALID_PASSWORD_RESET_TOKEN';
+    case PasswordResetThrottled = 'PASSWORD_RESET_THROTTLED';
 
     // Organization / Tenancy
     case OrgHeaderRequired = 'ORG_HEADER_REQUIRED';

@@ -23,7 +23,19 @@ class SlaPolicyFactory extends Factory
             'resolution_time_hours' => 48,
             'priority_overrides' => [],
             'is_active' => true,
+            'business_hours_start' => null,
+            'business_hours_end' => null,
+            'working_days' => null,
         ];
+    }
+
+    public function withBusinessHours(): static
+    {
+        return $this->state(fn (array $attributes): array => [
+            'business_hours_start' => '09:00',
+            'business_hours_end' => '17:00',
+            'working_days' => [1, 2, 3, 4, 5],
+        ]);
     }
 
     public function inactive(): static

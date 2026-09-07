@@ -28,6 +28,7 @@ class Organization extends Model
         'trello_api_token',
         'discord_critical_role_id',
         'default_email_template_id',
+        'signature_template',
     ];
 
     /**
@@ -43,7 +44,8 @@ class Organization extends Model
 
     public function users(): BelongsToMany
     {
-        return $this->belongsToMany(User::class, 'organization_users');
+        return $this->belongsToMany(User::class, 'organization_users')
+            ->withPivot('email_signature');
     }
 
     public function inboxes(): HasMany

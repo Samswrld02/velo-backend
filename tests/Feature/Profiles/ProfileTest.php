@@ -146,3 +146,86 @@ test('update validates email_signature max length', function () {
         ->assertUnprocessable()
         ->assertJsonValidationErrors(['email_signature']);
 });
+
+// --- function_title and phone ---
+
+test('update changes function_title and phone', function () {
+    $response = $this->actingAs($this->user)
+        ->patchJson("/api/v1/profiles/{$this->user->id}", [
+            'function_title' => 'Support Engineer',
+            'phone' => '+31612345678',
+        ], $this->headers);
+
+    $response->assertOk()
+        ->assertJsonPath('function_title', 'Support Engineer')
+        ->assertJsonPath('phone', '+31612345678');
+
+    $this->assertDatabaseHas('users', [
+        'id' => $this->user->id,
+        'function_title' => 'Support Engineer',
+        'phone' => '+31612345678',
+    ]);
+});
+
+// --- Per-org email signature ---
+
+test('update sets per-org organization_email_signature', function () {
+    $response = $this->actingAs($this->user)
+        ->patchJson("/api/v1/profiles/{$this->user->id}", [
+            'organization_email_signature' => '<p>Custom org signature</p>',
+        ], $this->headers);
+
+    $response->assertOk()
+        ->assertJsonPath('organization_email_signature', '<p>Custom org signature</p>');
+
+    $this->assertDatabaseHas('organization_users', [
+        'organization_id' => $this->org->id,
+        'user_id' => $this->user->id,
+        'email_signature' => '<p>Custom org signature</p>',
+    ]);
+});
+
+test('update clears per-org signature when set to null', function () {
+    OrganizationUser::where('organization_id', $this->org->id)
+        ->where('user_id', $this->user->id)
+        ->update(['email_signature' => '<p>Old signature</p>']);
+
+    $response = $this->actingAs($this->user)
+        ->patchJson("/api/v1/profiles/{$this->user->id}", [
+            'organization_email_signature' => null,
+        ], $this->headers);
+
+    $response->assertOk()
+        ->assertJsonPath('organization_email_signature', null);
+
+    $this->assertDatabaseHas('organization_users', [
+        'organization_id' => $this->org->id,
+        'user_id' => $this->user->id,
+        'email_signature' => null,
+    ]);
+});
+
+test('index returns organization_email_signature from pivot', function () {
+    OrganizationUser::where('organization_id', $this->org->id)
+        ->where('user_id', $this->user->id)
+        ->update(['email_signature' => '<p>My org sig</p>']);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/profiles', $this->headers);
+
+    $response->assertOk();
+    $userData = collect($response->json())->firstWhere('id', $this->user->id);
+    expect($userData['organization_email_signature'])->toBe('<p>My org sig</p>');
+});
+
+test('index returns function_title and phone fields', function () {
+    $this->user->update(['function_title' => 'Engineer', 'phone' => '+31600000000']);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/profiles', $this->headers);
+
+    $response->assertOk();
+    $userData = collect($response->json())->firstWhere('id', $this->user->id);
+    expect($userData['function_title'])->toBe('Engineer');
+    expect($userData['phone'])->toBe('+31600000000');
+});

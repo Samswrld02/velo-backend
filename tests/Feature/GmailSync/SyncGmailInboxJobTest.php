@@ -534,12 +534,14 @@ test('dispatches SendDiscordLogJob when discord_log_webhook_url is set', functio
 
     (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
+    app()->terminate();
+
     Queue::assertPushed(SendDiscordLogJob::class, function ($job) use ($inbox) {
         return $job->inboxId === $inbox->id && $job->eventType === 'ticket_created';
     });
 });
 
-test('does NOT dispatch SendDiscordLogJob when no webhook', function () {
+test('dispatches SendDiscordLogJob for ticket_created via ActivityLog observer', function () {
     $inbox = createGmailInbox();
     $msg = fakeGmailMessage();
 
@@ -547,7 +549,55 @@ test('does NOT dispatch SendDiscordLogJob when no webhook', function () {
 
     (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
-    Queue::assertNotPushed(SendDiscordLogJob::class);
+    app()->terminate();
+
+    Queue::assertPushed(SendDiscordLogJob::class, function ($job) {
+        return $job->eventType === 'ticket_created';
+    });
+});
+
+test('dispatches SendDiscordLogJob with customer_replied when reply to existing ticket', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+        'name' => 'Jan de Vries',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+        'gmail_thread_id' => 'existing-thread',
+    ]);
+
+    $msg = fakeGmailMessage([
+        'id' => 'reply-msg-id',
+        'threadId' => 'existing-thread',
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'Jan de Vries <jan@example.com>'],
+                ['name' => 'Subject', 'value' => 'Re: Follow up'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Follow up reply</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    app()->terminate();
+
+    Queue::assertPushed(SendDiscordLogJob::class, function ($job) use ($inbox, $ticket) {
+        return $job->inboxId === $inbox->id
+            && $job->ticketId === $ticket->id
+            && $job->eventType === 'customer_replied'
+            && ($job->details['senderName'] ?? null) === 'Jan de Vries';
+    });
 });
 
 // --- Dedup & SENT Skip ---
@@ -842,17 +892,91 @@ test('floors last_synced_at regression at 24 hours ago', function () {
 // --- failed() Safety Net ---
 
 test('failed() method emits Log::critical with inbox context', function () {
-    Log::spy();
+    $logSpy = Mockery::spy('log');
+    $logSpy->shouldReceive('channel')->with('gmail')->andReturnSelf();
+    Log::swap($logSpy);
 
     $job = new SyncGmailInboxJob('test-inbox-id');
     $job->failed(new RuntimeException('Queue timeout'));
 
-    Log::shouldHaveReceived('critical')
+    $logSpy->shouldHaveReceived('critical')
         ->once()
         ->withArgs(function (string $message, array $context) {
             return $message === 'SyncGmailInboxJob permanently failed'
                 && $context['inbox_id'] === 'test-inbox-id'
                 && $context['error'] === 'Queue timeout';
+        });
+});
+
+// --- Logging Readability ---
+
+test('per-message error log includes subject and sender', function () {
+    $logSpy = Mockery::spy('log');
+    $logSpy->shouldReceive('channel')->with('gmail')->andReturnSelf();
+    Log::swap($logSpy);
+
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+
+    $failingMsg = fakeGmailMessage([
+        'id' => 'log-test-msg',
+        'threadId' => 'log-test-thread',
+        'internalDate' => (string) now()->subHour()->getTimestampMs(),
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'klant@example.com'],
+                ['name' => 'Subject', 'value' => 'Mijn belangrijke vraag'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Content</p>')],
+        ],
+    ]);
+
+    $gmailService = Mockery::mock(GmailService::class);
+    $gmailService->shouldReceive('refreshTokenIfNeeded')->andReturn('test-token');
+    $gmailService->shouldReceive('fetchMessages')->andReturn(['messages' => [$failingMsg], 'historyId' => '12345']);
+    $gmailService->shouldReceive('extractMessageBody')->andThrow(new RuntimeException('API error'));
+
+    (new SyncGmailInboxJob($inbox->id))->handle($gmailService, app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $logSpy->shouldHaveReceived('error')
+        ->withArgs(function (string $message, array $context) use ($inbox) {
+            return $message === 'Gmail bericht verwerking mislukt'
+                && $context['message_id'] === 'log-test-msg'
+                && $context['inbox_id'] === $inbox->id
+                && $context['subject'] === 'Mijn belangrijke vraag'
+                && $context['from'] === 'klant@example.com'
+                && $context['error'] === 'API error';
+        });
+});
+
+test('inbox-level error log does not include stack trace', function () {
+    $logSpy = Mockery::spy('log');
+    $logSpy->shouldReceive('channel')->with('gmail')->andReturnSelf();
+    Log::swap($logSpy);
+
+    $org = Organization::factory()->create();
+    $inbox = Inbox::factory()->gmail()->create([
+        'organization_id' => $org->id,
+        'gmail_credentials' => [
+            'access_token' => 'bad-token',
+            'refresh_token' => 'bad-refresh',
+            'expires_at' => now()->subHour()->getTimestampMs(),
+        ],
+    ]);
+
+    Http::fake([
+        'oauth2.googleapis.com/*' => Http::response(['error' => 'invalid_grant'], 400),
+    ]);
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $logSpy->shouldHaveReceived('error')
+        ->withArgs(function (string $message, array $context) use ($inbox) {
+            return str_contains($message, $inbox->id)
+                && isset($context['exception'])
+                && isset($context['error'])
+                && ! isset($context['trace']);
         });
 });
 
@@ -865,7 +989,7 @@ test('uses incremental sync when history_id exists in credentials', function () 
 
     Http::fake(array_merge(
         fakeGmailHistoryApiResponse(['incremental-msg-1'], '100001'),
-        ["gmail.googleapis.com/gmail/v1/users/me/messages/incremental-msg-1?*" => Http::response($msg)],
+        ['gmail.googleapis.com/gmail/v1/users/me/messages/incremental-msg-1?*' => Http::response($msg)],
     ));
 
     (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
@@ -962,13 +1086,60 @@ test('updates history_id after successful incremental sync', function () {
 
     Http::fake(array_merge(
         fakeGmailHistoryApiResponse(['inc-update-msg'], '80001'),
-        ["gmail.googleapis.com/gmail/v1/users/me/messages/inc-update-msg?*" => Http::response($msg)],
+        ['gmail.googleapis.com/gmail/v1/users/me/messages/inc-update-msg?*' => Http::response($msg)],
     ));
 
     (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 
     $inbox->refresh();
     expect($inbox->gmail_credentials['history_id'])->toBe('80001');
+});
+
+// --- RFC Message-ID Extraction ---
+
+test('stores rfc_message_id from Gmail Message-ID header', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage([
+        'id' => 'msg-with-rfc-id',
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'Jan de Vries <jan@example.com>'],
+                ['name' => 'Subject', 'value' => 'Test onderwerp'],
+                ['name' => 'Message-ID', 'value' => '<CADVnQy789@mail.gmail.com>'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Hello world</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $ticketMessage = TicketMessage::where('gmail_message_id', 'msg-with-rfc-id')->first();
+    expect($ticketMessage->rfc_message_id)->toBe('<CADVnQy789@mail.gmail.com>');
+});
+
+test('sets rfc_message_id to null when no Message-ID header in Gmail payload', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage([
+        'id' => 'msg-without-rfc-id',
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'Jan de Vries <jan@example.com>'],
+                ['name' => 'Subject', 'value' => 'Test onderwerp'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<p>Hello world</p>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $ticketMessage = TicketMessage::where('gmail_message_id', 'msg-without-rfc-id')->first();
+    expect($ticketMessage->rfc_message_id)->toBeNull();
 });
 
 test('incremental sync with no new messages still updates history_id', function () {

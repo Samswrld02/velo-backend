@@ -10,11 +10,13 @@ use App\Events\TicketUpdated;
 use App\Jobs\ExecuteAutomationRulesJob;
 use App\Jobs\HandlePostmarkInboundJob;
 use App\Jobs\SendDiscordLogJob;
+use App\Models\ActivityLog;
 use App\Models\Contact;
 use App\Models\EmailBlockPattern;
 use App\Models\Inbox;
 use App\Models\Notification;
 use App\Models\Organization;
+use App\Models\SlaPolicy;
 use App\Models\Ticket;
 use App\Models\TicketMessage;
 use App\Services\EmailBlockPatternService;
@@ -150,18 +152,58 @@ test('dispatches SendDiscordLogJob when discord_log_webhook_url is set', functio
 
     (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
 
+    app()->terminate();
+
     Queue::assertPushed(SendDiscordLogJob::class, function ($job) use ($inbox) {
         return $job->inboxId === $inbox->id && $job->eventType === 'ticket_created';
     });
 });
 
-test('does NOT dispatch SendDiscordLogJob when no webhook', function () {
+test('dispatches SendDiscordLogJob for ticket_created via ActivityLog observer', function () {
     createPostmarkInbox();
     $payload = fakePostmarkPayload();
 
     (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
 
-    Queue::assertNotPushed(SendDiscordLogJob::class);
+    app()->terminate();
+
+    Queue::assertPushed(SendDiscordLogJob::class, function ($job) {
+        return $job->eventType === 'ticket_created';
+    });
+});
+
+test('dispatches SendDiscordLogJob with customer_replied when reply to existing ticket', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+        'name' => 'Jan de Vries',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "Re: [Ticket #{$ticket->ticket_number}] Follow up",
+        'From' => 'jan@example.com',
+        'FromName' => 'Jan de Vries',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    app()->terminate();
+
+    Queue::assertPushed(SendDiscordLogJob::class, function ($job) use ($inbox, $ticket) {
+        return $job->inboxId === $inbox->id
+            && $job->ticketId === $ticket->id
+            && $job->eventType === 'customer_replied'
+            && ($job->details['senderName'] ?? null) === 'Jan de Vries';
+    });
 });
 
 // --- Subject Handling ---
@@ -325,6 +367,94 @@ test('dispatches TicketUpdated with updated action for reply', function () {
 
 // --- Ticket Reopening ---
 
+// --- Activity Log ---
+
+test('creates ticket_created activity log entry for new inbound email', function () {
+    $inbox = createPostmarkInbox();
+    $payload = fakePostmarkPayload();
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $ticket = Ticket::withoutGlobalScopes()->first();
+    $log = ActivityLog::where('ticket_id', $ticket->id)->first();
+
+    expect($log)->not->toBeNull();
+    expect($log->event_type)->toBe('ticket_created');
+    expect($log->actor_name)->toBe('Jan de Vries');
+    expect($log->actor_id)->toBeNull();
+    expect($log->organization_id)->toBe($inbox->organization_id);
+    expect($log->inbox_id)->toBe($inbox->id);
+    expect($log->ticket_number)->toBe($ticket->ticket_number);
+    expect($log->ticket_subject)->toBe($ticket->subject);
+    expect($log->details)->toBe([]);
+});
+
+test('creates status_changed activity log entry when reopening closed ticket', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+        'name' => 'Jan de Vries',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+        'status' => TicketStatus::Closed,
+        'closed_at' => now(),
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "Re: [Ticket #{$ticket->ticket_number}] Gesloten ticket",
+        'From' => 'jan@example.com',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $log = ActivityLog::where('ticket_id', $ticket->id)
+        ->where('event_type', 'status_changed')
+        ->first();
+
+    expect($log)->not->toBeNull();
+    expect($log->actor_name)->toBe('Jan de Vries');
+    expect($log->actor_id)->toBeNull();
+    expect($log->details)->toBe([
+        'old_value' => 'Gesloten',
+        'new_value' => 'Nieuw',
+    ]);
+    expect($log->organization_id)->toBe($org->id);
+    expect($log->inbox_id)->toBe($inbox->id);
+});
+
+test('does not create status_changed activity log when replying to non-closed ticket', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+        'status' => TicketStatus::New,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "Re: [Ticket #{$ticket->ticket_number}] Open ticket",
+        'From' => 'jan@example.com',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(ActivityLog::where('event_type', 'status_changed')->count())->toBe(0);
+});
+
+// --- Ticket Reopening ---
+
 test('reopens closed ticket on reply', function () {
     $org = Organization::factory()->create();
     $inbox = createPostmarkInbox($org);
@@ -351,6 +481,49 @@ test('reopens closed ticket on reply', function () {
     $ticket->refresh();
     expect($ticket->status)->toBe(TicketStatus::New);
     expect($ticket->closed_at)->toBeNull();
+});
+
+test('resets sla fields when auto-reopening a closed ticket', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+
+    SlaPolicy::factory()->create([
+        'organization_id' => $org->id,
+        'is_active' => true,
+        'resolution_time_hours' => 24,
+    ]);
+
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+        'status' => TicketStatus::Closed,
+        'closed_at' => now()->subDay(),
+        'sla_deadline' => now()->subWeek(),
+        'sla_breached' => true,
+        'sla_warning_sent_at' => now()->subDays(2),
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "Re: [Ticket #{$ticket->ticket_number}] Issue",
+        'From' => 'jan@example.com',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(
+        app(EmailBlockPatternService::class),
+        app(SlaService::class)
+    );
+
+    $ticket->refresh();
+    expect($ticket->status)->toBe(TicketStatus::New);
+    expect($ticket->sla_breached)->toBeFalse();
+    expect($ticket->sla_warning_sent_at)->toBeNull();
+    expect($ticket->sla_deadline)->not->toBeNull();
 });
 
 // --- Contact Handling ---
@@ -714,6 +887,168 @@ test('does not match ticket number from another organization', function () {
     expect(Ticket::withoutGlobalScopes()->count())->toBe(2);
 });
 
+// --- In-Reply-To Header Threading ---
+
+test('threads reply via In-Reply-To header when subject tag is absent', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+    ]);
+
+    $originalMessage = new TicketMessage([
+        'ticket_id' => $ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $contact->id,
+        'visibility' => MessageVisibility::Public,
+        'body' => '<p>Original message</p>',
+        'via' => 'email',
+        'rfc_message_id' => '<original-abc@mail.example.com>',
+    ]);
+    $originalMessage->save();
+
+    $payload = fakePostmarkPayload([
+        'Subject' => 'Re: Hulp nodig',
+        'From' => 'jan@example.com',
+        'FromName' => 'Jan de Vries',
+        'Headers' => [
+            ['Name' => 'In-Reply-To', 'Value' => '<original-abc@mail.example.com>'],
+        ],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+    expect(TicketMessage::where('ticket_id', $ticket->id)->count())->toBe(2);
+});
+
+test('creates new ticket when In-Reply-To does not match any stored message', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload([
+        'Subject' => 'Re: Some topic',
+        'Headers' => [
+            ['Name' => 'In-Reply-To', 'Value' => '<nonexistent@mail.example.com>'],
+        ],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+});
+
+test('In-Reply-To does not thread into a different organization', function () {
+    $org1 = Organization::factory()->create();
+    $inbox1 = createPostmarkInbox($org1);
+
+    $org2 = Organization::factory()->create();
+    $inbox2 = Inbox::factory()->create([
+        'organization_id' => $org2->id,
+        'email_address' => 'other@inbox.example.com',
+        'connection_type' => 'dns',
+        'is_active' => true,
+    ]);
+    $contact2 = Contact::factory()->create([
+        'organization_id' => $org2->id,
+        'email' => 'customer@example.com',
+    ]);
+    $org2Ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox2->id,
+        'organization_id' => $org2->id,
+        'requester_id' => $contact2->id,
+    ]);
+    $org2Message = new TicketMessage([
+        'ticket_id' => $org2Ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $contact2->id,
+        'visibility' => MessageVisibility::Public,
+        'body' => '<p>Org2 message</p>',
+        'via' => 'email',
+        'rfc_message_id' => '<cross-org@mail.example.com>',
+    ]);
+    $org2Message->save();
+
+    $payload = fakePostmarkPayload([
+        'Subject' => 'Re: Some topic',
+        'Headers' => [
+            ['Name' => 'In-Reply-To', 'Value' => '<cross-org@mail.example.com>'],
+        ],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    // Should create a new ticket in org1, not thread into org2's ticket
+    expect(Ticket::withoutGlobalScopes()->where('organization_id', $org1->id)->count())->toBe(1);
+    expect(TicketMessage::where('ticket_id', $org2Ticket->id)->count())->toBe(1);
+});
+
+test('subject tag takes precedence over In-Reply-To header', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket1 = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+    ]);
+
+    $ticket2 = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+    ]);
+    $ticket2Message = new TicketMessage([
+        'ticket_id' => $ticket2->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $contact->id,
+        'visibility' => MessageVisibility::Public,
+        'body' => '<p>Ticket 2 message</p>',
+        'via' => 'email',
+        'rfc_message_id' => '<ticket2-msg@mail.example.com>',
+    ]);
+    $ticket2Message->save();
+
+    // Subject points to ticket1, In-Reply-To points to ticket2
+    $payload = fakePostmarkPayload([
+        'Subject' => "Re: [Ticket #{$ticket1->ticket_number}] Original subject",
+        'From' => 'jan@example.com',
+        'FromName' => 'Jan de Vries',
+        'Headers' => [
+            ['Name' => 'In-Reply-To', 'Value' => '<ticket2-msg@mail.example.com>'],
+        ],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    // Message should be added to ticket1 (subject tag wins)
+    expect(TicketMessage::where('ticket_id', $ticket1->id)->count())->toBe(1);
+    expect(TicketMessage::where('ticket_id', $ticket2->id)->count())->toBe(1);
+});
+
+test('creates new ticket normally when In-Reply-To header is absent', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload([
+        'Subject' => 'Brand new question',
+        'Headers' => [],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(1);
+    $ticket = Ticket::withoutGlobalScopes()->first();
+    expect($ticket->subject)->toBe('Brand new question');
+});
+
 // --- Email Date ---
 
 test('sets message created_at from email Date', function () {
@@ -854,6 +1189,81 @@ test('truncates oversized body instead of rejecting', function () {
 
     $message = TicketMessage::first();
     expect(strlen($message->body))->toBeLessThanOrEqual(5 * 1024 * 1024);
+});
+
+// --- To Header Fallback ---
+
+// --- RFC Message-ID Extraction ---
+
+test('stores rfc_message_id from Postmark Headers array for new ticket', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload([
+        'Headers' => [
+            ['Name' => 'Message-ID', 'Value' => '<abc123@mail.gmail.com>'],
+            ['Name' => 'X-Mailer', 'Value' => 'Some Mailer'],
+        ],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $message = TicketMessage::first();
+    expect($message->rfc_message_id)->toBe('<abc123@mail.gmail.com>');
+});
+
+test('stores rfc_message_id from Postmark Headers for reply to existing ticket', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "Re: [Ticket #{$ticket->ticket_number}] Follow up",
+        'From' => 'jan@example.com',
+        'Headers' => [
+            ['Name' => 'Message-ID', 'Value' => '<reply456@mail.gmail.com>'],
+        ],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $message = TicketMessage::where('ticket_id', $ticket->id)->first();
+    expect($message->rfc_message_id)->toBe('<reply456@mail.gmail.com>');
+});
+
+test('sets rfc_message_id to null when no Message-ID in Headers', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload([
+        'Headers' => [
+            ['Name' => 'X-Mailer', 'Value' => 'Some Mailer'],
+        ],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $message = TicketMessage::first();
+    expect($message->rfc_message_id)->toBeNull();
+});
+
+test('handles case-insensitive Message-ID header name', function () {
+    createPostmarkInbox();
+    $payload = fakePostmarkPayload([
+        'Headers' => [
+            ['Name' => 'message-id', 'Value' => '<lowercase@mail.gmail.com>'],
+        ],
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $message = TicketMessage::first();
+    expect($message->rfc_message_id)->toBe('<lowercase@mail.gmail.com>');
 });
 
 // --- To Header Fallback ---

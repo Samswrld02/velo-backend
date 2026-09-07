@@ -10,6 +10,7 @@ use App\Enums\TicketStatus;
 use App\Enums\TicketType;
 use App\Events\MessageCreated;
 use App\Events\TicketUpdated;
+use App\Models\ActivityLog;
 use App\Models\Contact;
 use App\Models\Inbox;
 use App\Models\Notification;
@@ -76,9 +77,9 @@ class SyncGmailInboxJob implements ShouldQueue
                     'processed' => $count,
                 ]);
             } catch (\Throwable $e) {
-                Log::channel('gmail')->error("Gmail sync mislukt voor inbox {$inbox->id}: ".$e->getMessage(), [
+                Log::channel('gmail')->error("Gmail sync mislukt voor inbox {$inbox->id}", [
                     'exception' => $e::class,
-                    'trace' => $e->getTraceAsString(),
+                    'error' => $e->getMessage(),
                 ]);
             }
         }
@@ -120,7 +121,7 @@ class SyncGmailInboxJob implements ShouldQueue
                     }
                 }
             } else {
-                Log::channel('gmail')->info("Gmail history expired for inbox {$inbox->id}, falling back to full backfill.");
+                Log::channel('gmail')->info("Gmail history verlopen voor inbox {$inbox->id}, terugvallen op volledige backfill.");
             }
         }
 
@@ -145,8 +146,12 @@ class SyncGmailInboxJob implements ShouldQueue
                     $processedCount++;
                 }
             } catch (\Throwable $e) {
-                Log::channel('gmail')->error("Gmail bericht verwerking mislukt: {$message['id']}", [
+                $summary = $this->extractMessageSummary($message);
+                Log::channel('gmail')->error('Gmail bericht verwerking mislukt', [
+                    'message_id' => $message['id'],
                     'inbox_id' => $inbox->id,
+                    'subject' => $summary['subject'],
+                    'from' => $summary['from'],
                     'error' => $e->getMessage(),
                 ]);
 
@@ -243,6 +248,7 @@ class SyncGmailInboxJob implements ShouldQueue
         $headers = collect($message['payload']['headers'] ?? [])
             ->keyBy(fn (array $h): string => strtolower($h['name']));
 
+        $rfcMessageId = $headers['message-id']['value'] ?? null;
         $fromHeader = $headers['from']['value'] ?? '';
         $subject = mb_substr($headers['subject']['value'] ?? '(geen onderwerp)', 0, 500);
         $internalDateMs = (int) ($message['internalDate'] ?? now()->getTimestampMs());
@@ -346,6 +352,7 @@ class SyncGmailInboxJob implements ShouldQueue
             'via' => 'email',
             'visibility' => MessageVisibility::Public,
             'gmail_message_id' => $gmailMessageId,
+            'rfc_message_id' => $rfcMessageId,
         ]);
         $ticketMessage->created_at = $emailDate;
         $ticketMessage->save();
@@ -373,15 +380,46 @@ class SyncGmailInboxJob implements ShouldQueue
         $eventType = $isNewTicket ? 'ticket_created' : 'message_added';
         ExecuteAutomationRulesJob::dispatch($inbox->id, $eventType, $ticket->id);
 
-        // Dispatch Discord log for new tickets
-        if ($inbox->discord_log_webhook_url && $isNewTicket) {
-            SendDiscordLogJob::dispatch($inbox->id, $ticket->id, 'ticket_created');
-        }
+        // Log activity (observer dispatches Discord)
+        ActivityLog::create([
+            'organization_id' => $inbox->organization_id,
+            'inbox_id' => $inbox->id,
+            'ticket_id' => $ticket->id,
+            'ticket_number' => $ticket->ticket_number,
+            'ticket_subject' => $ticket->subject,
+            'event_type' => $isNewTicket ? 'ticket_created' : 'customer_replied',
+            'actor_name' => $contact->name,
+            'actor_id' => null,
+            'details' => $isNewTicket ? [] : ['senderName' => $contact->name],
+        ]);
 
         // Process Trello email commands
         $this->processTrelloCommands($contact, $ticket, $inbox, $subject, $body);
 
+        Log::channel('gmail')->debug('Bericht verwerkt', [
+            'message_id' => $gmailMessageId,
+            'inbox_id' => $inbox->id,
+            'subject' => $subject,
+            'from' => $fromEmail,
+            'new_ticket' => $isNewTicket,
+        ]);
+
         return true;
+    }
+
+    /**
+     * @param  array<string, mixed>  $message
+     * @return array{subject: string, from: string}
+     */
+    private function extractMessageSummary(array $message): array
+    {
+        $headers = collect($message['payload']['headers'] ?? [])
+            ->keyBy(fn (array $h): string => strtolower($h['name']));
+
+        return [
+            'subject' => mb_substr($headers['subject']['value'] ?? '(geen onderwerp)', 0, 200),
+            'from' => $headers['from']['value'] ?? '(onbekend)',
+        ];
     }
 
     /**

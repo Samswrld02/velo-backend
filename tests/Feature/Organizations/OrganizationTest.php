@@ -131,6 +131,47 @@ test('update validates brand_colors hex format', function () {
         ->assertJsonValidationErrors(['brand_colors.primary']);
 });
 
+test('update sets signature_template as admin', function () {
+    UserRole::create(['user_id' => $this->user->id, 'role' => AppRole::Admin]);
+
+    $template = '<p>{name} | {function} | {email} | {phone}</p>';
+    $response = $this->actingAs($this->user)
+        ->patchJson("/api/v1/organizations/{$this->org->id}", [
+            'signature_template' => $template,
+        ], $this->headers);
+
+    $response->assertOk()
+        ->assertJsonPath('signature_template', $template);
+
+    $this->assertDatabaseHas('organizations', [
+        'id' => $this->org->id,
+        'signature_template' => $template,
+    ]);
+});
+
+test('update clears signature_template when set to null', function () {
+    UserRole::create(['user_id' => $this->user->id, 'role' => AppRole::Admin]);
+    $this->org->update(['signature_template' => '<p>Old template</p>']);
+
+    $response = $this->actingAs($this->user)
+        ->patchJson("/api/v1/organizations/{$this->org->id}", [
+            'signature_template' => null,
+        ], $this->headers);
+
+    $response->assertOk()
+        ->assertJsonPath('signature_template', null);
+});
+
+test('index returns signature_template in organization response', function () {
+    $this->org->update(['signature_template' => '<p>{name}</p>']);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/organizations');
+
+    $response->assertOk()
+        ->assertJsonPath('0.signature_template', '<p>{name}</p>');
+});
+
 test('update accepts valid brand_colors', function () {
     UserRole::create(['user_id' => $this->user->id, 'role' => AppRole::Admin]);
 

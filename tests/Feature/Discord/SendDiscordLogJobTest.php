@@ -199,3 +199,37 @@ it('sends activity log with correct Dutch event descriptions', function (): void
             && $data['embeds'][0]['fields'][0]['value'] === 'Admin';
     });
 });
+
+it('sends customer_replied embed with sender name in description', function (): void {
+    (new SendDiscordLogJob(
+        $this->inbox->id,
+        $this->ticket->id,
+        'customer_replied',
+        ['senderName' => 'Jan de Vries'],
+    ))->handle(app(DiscordService::class));
+
+    Http::assertSent(function ($request) {
+        $data = $request->data();
+
+        return isset($data['embeds'][0])
+            && str_contains($data['embeds'][0]['title'], '💬')
+            && str_contains($data['embeds'][0]['title'], 'Klant heeft gereageerd')
+            && str_contains($data['embeds'][0]['description'], 'Reactie ontvangen van: **Jan de Vries**');
+    });
+});
+
+it('uses dash as fallback sender name when senderName is missing in customer_replied', function (): void {
+    (new SendDiscordLogJob(
+        $this->inbox->id,
+        $this->ticket->id,
+        'customer_replied',
+        [],
+    ))->handle(app(DiscordService::class));
+
+    Http::assertSent(function ($request) {
+        $data = $request->data();
+
+        return isset($data['embeds'][0])
+            && str_contains($data['embeds'][0]['description'], 'Reactie ontvangen van: **-**');
+    });
+});

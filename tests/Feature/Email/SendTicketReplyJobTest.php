@@ -14,9 +14,11 @@ use App\Models\User;
 use App\Services\GmailService;
 use App\Services\PostmarkService;
 use App\Services\TemplateVariableService;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 beforeEach(function (): void {
     Http::fake(['*' => Http::response(['ok' => true])]);
@@ -143,6 +145,19 @@ it('prefers reply_from_email over email_address', function (): void {
     Http::assertSent(fn ($request) => $request->data()['From'] === 'reply@custom.com');
 });
 
+it('falls back to config mail from address when inbox has no email configured', function (): void {
+    config(['mail.from.address' => 'noreply@mycompany.com']);
+
+    $this->inbox->update([
+        'reply_from_email' => null,
+        'email_address' => '',
+    ]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(fn ($request) => $request->data()['From'] === 'noreply@mycompany.com');
+});
+
 it('returns early when message does not exist', function (): void {
     Http::fake();
 
@@ -156,7 +171,7 @@ it('returns early when message does not exist', function (): void {
     Bus::assertNotDispatched(SendDiscordLogJob::class);
 });
 
-it('fetches RFC 2822 Message-ID for Gmail threading', function (): void {
+it('uses rfc_message_id for Gmail threading instead of fetching metadata', function (): void {
     $this->inbox->update([
         'connection_type' => 'gmail',
         'gmail_credentials' => [
@@ -173,14 +188,14 @@ it('fetches RFC 2822 Message-ID for Gmail threading', function (): void {
     TicketMessage::factory()->create([
         'ticket_id' => $this->ticket->id,
         'gmail_message_id' => 'gmail-msg-prior',
+        'rfc_message_id' => '<prior-rfc-id@mail.gmail.com>',
         'author_type' => MessageAuthorType::Contact,
     ]);
 
     runJob($this->message, $this->organization->id);
 
-    // Assert the metadata fetch was made for the prior Gmail message
-    Http::assertSent(fn ($request) => str_contains($request->url(), 'messages/gmail-msg-prior')
-        && str_contains($request->url(), 'format=metadata'));
+    // No metadata API call should be made — rfc_message_id is used directly
+    Http::assertNotSent(fn ($request) => str_contains($request->url(), 'format=metadata'));
 
     // Assert the send request includes threadId
     Http::assertSent(function ($request) {
@@ -194,16 +209,10 @@ it('fetches RFC 2822 Message-ID for Gmail threading', function (): void {
     });
 });
 
-it('dispatches SendDiscordLogJob after successful send', function (): void {
+it('does not dispatch SendDiscordLogJob directly (Discord is triggered by ActivityLog observer in the controller)', function (): void {
     runJob($this->message, $this->organization->id);
 
-    Bus::assertDispatched(SendDiscordLogJob::class, function ($job) {
-        return $job->inboxId === $this->inbox->id
-            && $job->ticketId === $this->ticket->id
-            && $job->eventType === 'reply_sent'
-            && $job->details['recipientEmail'] === 'jan@example.com'
-            && $job->details['recipientName'] === 'Jan de Vries';
-    });
+    Bus::assertNotDispatched(SendDiscordLogJob::class);
 });
 
 it('throws when Postmark returns non-200', function (): void {
@@ -292,9 +301,368 @@ it('falls back to generated subject when default template is deleted', function 
     });
 });
 
-it('sends two emails when dispatched twice', function (): void {
-    runJob($this->message, $this->organization->id);
+it('skips sending if message was already delivered', function (): void {
+    DB::table('ticket_messages')
+        ->where('id', $this->message->id)
+        ->update(['gmail_message_id' => 'already-sent-id']);
+
+    $this->message->refresh();
     runJob($this->message, $this->organization->id);
 
-    Http::assertSentCount(2);
+    Http::assertNothingSent();
+    Bus::assertNotDispatched(SendDiscordLogJob::class);
+});
+
+it('does not send twice when dispatched twice', function (): void {
+    $callCount = 0;
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldReceive('sendEmail')
+        ->andReturnUsing(function () use (&$callCount) {
+            $callCount++;
+
+            return ['MessageID' => 'pm-dedup-id', 'ErrorCode' => 0, 'Message' => 'OK'];
+        });
+
+    $job1 = new SendTicketReplyJob($this->message->id, $this->organization->id);
+    $job1->handle(app(GmailService::class), $postmarkService, app(TemplateVariableService::class));
+
+    $job2 = new SendTicketReplyJob($this->message->id, $this->organization->id);
+    $job2->handle(app(GmailService::class), $postmarkService, app(TemplateVariableService::class));
+
+    expect($callCount)->toBe(1);
+});
+
+it('has correct timeout tries and backoff properties', function (): void {
+    $job = new SendTicketReplyJob($this->message->id, $this->organization->id);
+
+    expect($job->timeout)->toBe(120)
+        ->and($job->tries)->toBe(3)
+        ->and($job->backoff)->toBe([30, 60]);
+});
+
+it('writes back gmail message id after Postmark send', function (): void {
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldReceive('sendEmail')
+        ->andReturn(['MessageID' => 'pm-msg-id-123', 'To' => 'jan@example.com', 'SubmittedAt' => now()->toIso8601String(), 'ErrorCode' => 0, 'Message' => 'OK']);
+
+    (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        app(GmailService::class),
+        $postmarkService,
+        app(TemplateVariableService::class),
+    );
+
+    expect($this->message->fresh()->gmail_message_id)->toBe('pm-msg-id-123');
+});
+
+it('writes back gmail message id after Gmail send', function (): void {
+    $this->inbox->update([
+        'connection_type' => 'gmail',
+        'gmail_credentials' => [
+            'access_token' => 'test-token',
+            'refresh_token' => 'test-refresh',
+            'expires_at' => now()->addHour()->getTimestampMs(),
+            'connected' => true,
+            'client_id' => 'test-client-id',
+            'client_secret' => 'test-client-secret',
+        ],
+    ]);
+
+    $gmailService = Mockery::mock(GmailService::class);
+    $gmailService->shouldReceive('refreshTokenIfNeeded')->andReturn('test-token');
+    $gmailService->shouldReceive('sendEmail')
+        ->andReturn(['id' => 'gmail-sent-id', 'threadId' => 'thread-xyz', 'labelIds' => ['SENT']]);
+
+    (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        $gmailService,
+        app(PostmarkService::class),
+        app(TemplateVariableService::class),
+    );
+
+    expect($this->message->fresh()->gmail_message_id)->toBe('gmail-sent-id');
+});
+
+it('blocks retry when send_attempted_at is already set', function (): void {
+    DB::table('ticket_messages')
+        ->where('id', $this->message->id)
+        ->update(['send_attempted_at' => now()]);
+
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldNotReceive('sendEmail');
+
+    (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        app(GmailService::class),
+        $postmarkService,
+        app(TemplateVariableService::class),
+    );
+
+    Bus::assertNotDispatched(SendDiscordLogJob::class);
+});
+
+it('resets send_attempted_at when provider throws so retry can proceed', function (): void {
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldReceive('sendEmail')
+        ->once()
+        ->andThrow(new RuntimeException('Postmark verzending mislukt: timeout'));
+
+    try {
+        (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+            app(GmailService::class),
+            $postmarkService,
+            app(TemplateVariableService::class),
+        );
+    } catch (RuntimeException) {
+        // Expected
+    }
+
+    expect($this->message->fresh()->send_attempted_at)->toBeNull();
+});
+
+it('sets send_attempted_at before sending and keeps it after success', function (): void {
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldReceive('sendEmail')
+        ->once()
+        ->andReturn(['MessageID' => 'pm-sentinel-test', 'ErrorCode' => 0, 'Message' => 'OK']);
+
+    (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        app(GmailService::class),
+        $postmarkService,
+        app(TemplateVariableService::class),
+    );
+
+    $fresh = $this->message->fresh();
+    expect($fresh->send_attempted_at)->not->toBeNull()
+        ->and($fresh->gmail_message_id)->toBe('pm-sentinel-test');
+});
+
+it('allows retry after provider failure then succeeds on second attempt', function (): void {
+    $callCount = 0;
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldReceive('sendEmail')
+        ->andReturnUsing(function () use (&$callCount) {
+            $callCount++;
+            if ($callCount === 1) {
+                throw new RuntimeException('Postmark verzending mislukt: timeout');
+            }
+
+            return ['MessageID' => 'pm-retry-success', 'ErrorCode' => 0, 'Message' => 'OK'];
+        });
+
+    // First attempt: provider fails
+    try {
+        (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+            app(GmailService::class),
+            $postmarkService,
+            app(TemplateVariableService::class),
+        );
+    } catch (RuntimeException) {
+        // Expected
+    }
+
+    expect($this->message->fresh()->send_attempted_at)->toBeNull();
+
+    // Second attempt: provider succeeds
+    (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        app(GmailService::class),
+        $postmarkService,
+        app(TemplateVariableService::class),
+    );
+
+    expect($callCount)->toBe(2)
+        ->and($this->message->fresh()->gmail_message_id)->toBe('pm-retry-success');
+});
+
+it('does not reset sentinel when provider succeeds but DB update fails', function (): void {
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldReceive('sendEmail')
+        ->once()
+        ->andReturn(['MessageID' => 'pm-success-id', 'ErrorCode' => 0, 'Message' => 'OK']);
+
+    // Simulate DB failure on gmail_message_id write after provider success
+    TicketMessage::updating(function (TicketMessage $model): void {
+        if (array_key_exists('gmail_message_id', $model->getDirty())) {
+            throw new QueryException(
+                'mysql',
+                'UPDATE ticket_messages SET gmail_message_id = ?',
+                ['pm-success-id'],
+                new RuntimeException('Connection timed out'),
+            );
+        }
+    });
+
+    try {
+        (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+            app(GmailService::class),
+            $postmarkService,
+            app(TemplateVariableService::class),
+        );
+    } catch (QueryException) {
+        // Expected — DB update failed after successful provider send
+    }
+
+    // Sentinel must remain set — the email was already sent by the provider
+    $fresh = $this->message->fresh();
+    expect($fresh->send_attempted_at)->not->toBeNull()
+        ->and($fresh->gmail_message_id)->toBeNull();
+});
+
+// --- Email Threading via rfc_message_id ---
+
+it('sends Postmark reply with In-Reply-To and References headers when rfc_message_id exists', function (): void {
+    // Create a prior inbound message with rfc_message_id
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'rfc_message_id' => '<CADVnQy123@mail.gmail.com>',
+    ]);
+
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldReceive('sendEmail')
+        ->once()
+        ->withArgs(function (string $from, string $to, string $subject, string $htmlBody, ?string $inReplyTo) {
+            return $inReplyTo === '<CADVnQy123@mail.gmail.com>';
+        })
+        ->andReturn(['MessageID' => 'pm-threaded-id', 'ErrorCode' => 0, 'Message' => 'OK']);
+
+    (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        app(GmailService::class),
+        $postmarkService,
+        app(TemplateVariableService::class),
+    );
+
+    expect($this->message->fresh()->gmail_message_id)->toBe('pm-threaded-id');
+});
+
+it('sends Postmark reply without threading headers when no rfc_message_id exists', function (): void {
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldReceive('sendEmail')
+        ->once()
+        ->withArgs(function (string $from, string $to, string $subject, string $htmlBody, ?string $inReplyTo) {
+            return $inReplyTo === null;
+        })
+        ->andReturn(['MessageID' => 'pm-no-thread-id', 'ErrorCode' => 0, 'Message' => 'OK']);
+
+    (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        app(GmailService::class),
+        $postmarkService,
+        app(TemplateVariableService::class),
+    );
+
+    expect($this->message->fresh()->gmail_message_id)->toBe('pm-no-thread-id');
+});
+
+it('sends Gmail reply with In-Reply-To from rfc_message_id', function (): void {
+    $this->inbox->update([
+        'connection_type' => 'gmail',
+        'gmail_credentials' => [
+            'access_token' => 'test-token',
+            'refresh_token' => 'test-refresh',
+            'expires_at' => now()->addHour()->getTimestampMs(),
+            'connected' => true,
+            'client_id' => 'test-client-id',
+            'client_secret' => 'test-client-secret',
+        ],
+    ]);
+    $this->ticket->update(['gmail_thread_id' => 'thread-abc']);
+
+    // Create a prior inbound message with rfc_message_id
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'rfc_message_id' => '<original-msg@mail.gmail.com>',
+    ]);
+
+    $gmailService = Mockery::mock(GmailService::class);
+    $gmailService->shouldReceive('refreshTokenIfNeeded')->andReturn('test-token');
+    $gmailService->shouldReceive('sendEmail')
+        ->once()
+        ->withArgs(function (string $accessToken, string $from, string $to, string $subject, string $body, ?string $threadId, ?string $inReplyTo) {
+            return $inReplyTo === '<original-msg@mail.gmail.com>'
+                && $threadId === 'thread-abc';
+        })
+        ->andReturn(['id' => 'gmail-threaded-id', 'threadId' => 'thread-abc']);
+
+    (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        $gmailService,
+        app(PostmarkService::class),
+        app(TemplateVariableService::class),
+    );
+
+    expect($this->message->fresh()->gmail_message_id)->toBe('gmail-threaded-id');
+});
+
+it('sends Gmail reply without In-Reply-To when no rfc_message_id exists', function (): void {
+    $this->inbox->update([
+        'connection_type' => 'gmail',
+        'gmail_credentials' => [
+            'access_token' => 'test-token',
+            'refresh_token' => 'test-refresh',
+            'expires_at' => now()->addHour()->getTimestampMs(),
+            'connected' => true,
+            'client_id' => 'test-client-id',
+            'client_secret' => 'test-client-secret',
+        ],
+    ]);
+
+    $gmailService = Mockery::mock(GmailService::class);
+    $gmailService->shouldReceive('refreshTokenIfNeeded')->andReturn('test-token');
+    $gmailService->shouldReceive('sendEmail')
+        ->once()
+        ->withArgs(function (string $accessToken, string $from, string $to, string $subject, string $body, ?string $threadId, ?string $inReplyTo) {
+            return $inReplyTo === null;
+        })
+        ->andReturn(['id' => 'gmail-no-thread-id']);
+
+    (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        $gmailService,
+        app(PostmarkService::class),
+        app(TemplateVariableService::class),
+    );
+
+    expect($this->message->fresh()->gmail_message_id)->toBe('gmail-no-thread-id');
+});
+
+it('uses the most recent rfc_message_id for threading', function (): void {
+    // Create two prior messages — should pick the latest
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'rfc_message_id' => '<older-msg@mail.gmail.com>',
+        'created_at' => now()->subHours(2),
+    ]);
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'rfc_message_id' => '<newer-msg@mail.gmail.com>',
+        'created_at' => now()->subHour(),
+    ]);
+
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldReceive('sendEmail')
+        ->once()
+        ->withArgs(function (string $from, string $to, string $subject, string $htmlBody, ?string $inReplyTo) {
+            return $inReplyTo === '<newer-msg@mail.gmail.com>';
+        })
+        ->andReturn(['MessageID' => 'pm-latest-thread', 'ErrorCode' => 0, 'Message' => 'OK']);
+
+    (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        app(GmailService::class),
+        $postmarkService,
+        app(TemplateVariableService::class),
+    );
+});
+
+it('logs critical when job permanently fails', function (): void {
+    Log::spy();
+
+    $job = new SendTicketReplyJob($this->message->id, $this->organization->id);
+    $job->failed(new RuntimeException('API timeout'));
+
+    Log::shouldHaveReceived('critical')
+        ->withArgs(function (string $message, array $context) {
+            return $message === 'SendTicketReplyJob definitief mislukt'
+                && $context['message_id'] === $this->message->id
+                && $context['organization_id'] === $this->organization->id
+                && $context['error'] === 'API timeout';
+        })
+        ->once();
 });

@@ -26,6 +26,8 @@ class TicketMessage extends Model
         'body',
         'via',
         'gmail_message_id',
+        'rfc_message_id',
+        'send_attempted_at',
         'in_reply_to_message_id',
     ];
 
@@ -47,6 +49,7 @@ class TicketMessage extends Model
             'author_type' => MessageAuthorType::class,
             'visibility' => MessageVisibility::class,
             'created_at' => 'datetime',
+            'send_attempted_at' => 'datetime',
         ];
     }
 

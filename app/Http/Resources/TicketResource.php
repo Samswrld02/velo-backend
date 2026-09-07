@@ -35,6 +35,8 @@ class TicketResource extends JsonResource
             'messages_count' => $this->whenCounted('messages'),
             'sla_deadline' => $this->sla_deadline?->toISOString(),
             'sla_breached' => $this->sla_breached,
+            'first_response_sla_deadline' => $this->first_response_sla_deadline?->toISOString(),
+            'first_response_sla_breached' => $this->first_response_sla_breached,
             'gmail_thread_id' => $this->gmail_thread_id,
             'due_at' => $this->due_at?->toISOString(),
             'first_response_at' => $this->first_response_at?->toISOString(),

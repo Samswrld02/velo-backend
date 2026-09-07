@@ -14,7 +14,6 @@ use App\Http\Controllers\Api\V1\CrmPipelineController;
 use App\Http\Controllers\Api\V1\CrmPipelineStageController;
 use App\Http\Controllers\Api\V1\DashboardController;
 use App\Http\Controllers\Api\V1\DiscordHookController;
-use App\Http\Controllers\Api\V1\DiscordLogController;
 use App\Http\Controllers\Api\V1\EmailBlockPatternController;
 use App\Http\Controllers\Api\V1\EmailTemplateController;
 use App\Http\Controllers\Api\V1\ExportController;
@@ -25,6 +24,7 @@ use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\OrganizationController;
 use App\Http\Controllers\Api\V1\PostmarkInboundController;
 use App\Http\Controllers\Api\V1\ProfileController;
+use App\Http\Controllers\Api\V1\SavedViewController;
 use App\Http\Controllers\Api\V1\SlaPolicyController;
 use App\Http\Controllers\Api\V1\TicketAssigneeController;
 use App\Http\Controllers\Api\V1\TicketBulkController;
@@ -45,6 +45,13 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
     Route::post('/login', [AuthController::class, 'login'])
         ->middleware('throttle:login')
         ->name('auth.login');
+
+    // Password reset
+    Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])
+        ->middleware('throttle:forgot-password')
+        ->name('auth.forgot-password');
+    Route::post('/reset-password', [AuthController::class, 'resetPassword'])
+        ->name('auth.reset-password');
 
     // Public webhook — no Sanctum auth, verified by Postmark webhook token (BE-17)
     Route::post('/webhooks/postmark/inbound', [PostmarkInboundController::class, 'handle'])
@@ -159,7 +166,6 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::apiResource('automation-rules/{rule}/actions', AutomationActionController::class)->except(['show']);
             // Discord (BE-24)
             Route::patch('inboxes/{inbox}/discord', [DiscordHookController::class, 'update'])->name('inboxes.discord');
-            Route::post('discord-log', [DiscordLogController::class, 'store'])->name('discord-log.store');
             // Trello (BE-25)
             Route::get('trello/oauth-url', [TrelloController::class, 'oauthUrl'])->name('trello.oauth-url');
             Route::get('trello/boards', [TrelloController::class, 'boards'])->name('trello.boards');
@@ -183,6 +189,11 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::get('dashboard/agent-stats', [DashboardController::class, 'agentStats'])->name('dashboard.agent-stats');
             Route::get('dashboard/activity-feed', [DashboardController::class, 'activityFeed'])->name('dashboard.activity-feed');
             Route::get('dashboard/my-stats', [DashboardController::class, 'myStats'])->name('dashboard.my-stats');
+            // Saved Views
+            Route::apiResource('saved-views', SavedViewController::class);
+            Route::post('saved-views/{savedView}/share', [SavedViewController::class, 'share'])->name('saved-views.share');
+            Route::delete('saved-views/{savedView}/share', [SavedViewController::class, 'unshare'])->name('saved-views.unshare');
+            Route::get('shared-views', [SavedViewController::class, 'sharedIndex'])->name('shared-views.index');
             // Ticket Export (BE-28)
             Route::get('export/tickets', [ExportController::class, 'tickets'])->name('export.tickets');
 

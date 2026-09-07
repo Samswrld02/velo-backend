@@ -1,6 +1,7 @@
 <?php
 
 use App\Jobs\CheckSlaDeadlinesJob;
+use App\Jobs\ProcessScheduledAutomationRulesJob;
 use App\Jobs\SyncGmailInboxJob;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -18,4 +19,9 @@ Schedule::job(SyncGmailInboxJob::class)
 Schedule::job(CheckSlaDeadlinesJob::class)
     ->everyFifteenMinutes()
     ->name('check-sla-deadlines')
+    ->withoutOverlapping();
+
+Schedule::job(ProcessScheduledAutomationRulesJob::class)
+    ->everyFifteenMinutes()
+    ->name('process-scheduled-automation-rules')
     ->withoutOverlapping();

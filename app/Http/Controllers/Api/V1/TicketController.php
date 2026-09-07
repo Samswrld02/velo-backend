@@ -163,6 +163,17 @@ class TicketController extends Controller
             $validated = array_merge($validated, $this->statusTimestamps($newStatus, $ticket));
         }
 
+        $classifiableFields = ['priority', 'type', 'category', 'tags'];
+        $incomingClassifiable = array_intersect(array_keys($validated), $classifiableFields);
+        $overriddenFields = array_values(array_intersect($incomingClassifiable, $ticket->ai_classified_fields ?? []));
+        if ($incomingClassifiable !== []) {
+            $remaining = array_values(array_diff($ticket->ai_classified_fields ?? [], $incomingClassifiable));
+            $validated['ai_classified_fields'] = $remaining ?: null;
+            if ($validated['ai_classified_fields'] === null) {
+                $validated['ai_classified'] = false;
+            }
+        }
+
         $ticket->update($validated);
         $ticket->refresh();
 
@@ -178,6 +189,20 @@ class TicketController extends Controller
             ]));
         }
 
+        if ($overriddenFields !== []) {
+            ActivityLog::create([
+                'organization_id' => $organizationId,
+                'inbox_id' => $ticket->inbox_id,
+                'ticket_id' => $ticket->id,
+                'ticket_number' => $ticket->ticket_number,
+                'ticket_subject' => $ticket->subject,
+                'event_type' => 'classification_overridden',
+                'actor_name' => $user->name,
+                'actor_id' => $user->id,
+                'details' => ['fields' => array_values($overriddenFields)],
+            ]);
+        }
+
         TicketUpdated::dispatch($ticket->id, $ticket->organization_id, 'updated');
 
         if (isset($validated['status']) && $validated['status'] !== $originalStatus) {
@@ -187,6 +212,10 @@ class TicketController extends Controller
 
             if ($ticket->status === TicketStatus::OnHold) {
                 ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'ticket_on_hold', $ticket->id);
+            }
+
+            if ($ticket->status === TicketStatus::WaitingForCustomer) {
+                ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'ticket_waiting_for_customer', $ticket->id);
             }
         }
 
@@ -199,7 +228,7 @@ class TicketController extends Controller
         return new TicketResource($ticket);
     }
 
-    public function destroy(Ticket $ticket): Response
+    public function destroy(Request $request, Ticket $ticket): Response
     {
         $this->ensureOrganizationScope($ticket);
         $this->authorize('delete', $ticket);
@@ -207,6 +236,19 @@ class TicketController extends Controller
         // Capture identifiers before deletion — event uses scalar IDs, not the model
         $ticketId = $ticket->id;
         $organizationId = $ticket->organization_id;
+        $user = $request->user();
+
+        ActivityLog::create([
+            'organization_id' => $organizationId,
+            'inbox_id' => $ticket->inbox_id,
+            'ticket_id' => $ticketId,
+            'ticket_number' => $ticket->ticket_number,
+            'ticket_subject' => $ticket->subject,
+            'event_type' => 'ticket_deleted',
+            'actor_name' => $user->name,
+            'actor_id' => $user->id,
+            'details' => [],
+        ]);
 
         $ticket->delete();
 
@@ -272,7 +314,8 @@ class TicketController extends Controller
             TicketStatus::Closed => ['closed_at' => now()],
             TicketStatus::New,
             TicketStatus::InProgress,
-            TicketStatus::OnHold => ['resolved_at' => null, 'closed_at' => null],
+            TicketStatus::OnHold,
+            TicketStatus::WaitingForCustomer => ['resolved_at' => null, 'closed_at' => null],
         };
     }
 
@@ -285,6 +328,7 @@ class TicketController extends Controller
             'new' => 'Nieuw',
             'in_progress' => 'In behandeling',
             'on_hold' => 'In wacht',
+            'waiting_for_customer' => 'Wacht op klant',
             'resolved' => 'Opgelost',
             'closed' => 'Gesloten',
         ];

@@ -23,6 +23,9 @@ class SlaPolicy extends Model
         'resolution_time_hours',
         'priority_overrides',
         'is_active',
+        'business_hours_start',
+        'business_hours_end',
+        'working_days',
     ];
 
     /**
@@ -33,6 +36,7 @@ class SlaPolicy extends Model
         return [
             'priority_overrides' => 'array',
             'is_active' => 'boolean',
+            'working_days' => 'array',
         ];
     }
 

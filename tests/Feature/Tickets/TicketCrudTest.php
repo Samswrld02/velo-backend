@@ -77,7 +77,8 @@ test('store creates ticket and returns 201 with correct JSON shape', function ()
         ->assertJsonPath('channel', 'portal')
         ->assertJsonPath('tags', ['billing', 'urgent'])
         ->assertJsonPath('organization_id', $this->org->id)
-        ->assertJsonPath('created_by', $this->user->id);
+        ->assertJsonPath('created_by', $this->user->id)
+        ->assertJsonPath('ticket_number', 1);
 
     Event::assertDispatched(TicketUpdated::class, fn (TicketUpdated $e) => $e->action === 'created');
 });
@@ -355,6 +356,70 @@ test('update to on_hold creates Dutch activity log entry', function () {
     expect($log)->not->toBeNull();
     expect($log->details['old_value'])->toBe('In behandeling');
     expect($log->details['new_value'])->toBe('In wacht');
+});
+
+test('update to waiting_for_customer sets status and clears timestamps', function () {
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'status' => TicketStatus::Resolved,
+        'resolved_at' => now(),
+    ]);
+
+    $this->actingAs($this->user)
+        ->patchJson("/api/v1/tickets/{$ticket->id}", [
+            'status' => 'waiting_for_customer',
+        ], ['X-Organization-Id' => $this->org->id])
+        ->assertOk()
+        ->assertJsonPath('status', 'waiting_for_customer');
+
+    $ticket->refresh();
+    expect($ticket->resolved_at)->toBeNull();
+    expect($ticket->closed_at)->toBeNull();
+});
+
+test('update to waiting_for_customer dispatches ticket_waiting_for_customer automation job', function () {
+    Queue::fake();
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'status' => TicketStatus::InProgress,
+    ]);
+
+    $this->actingAs($this->user)
+        ->patchJson("/api/v1/tickets/{$ticket->id}", [
+            'status' => 'waiting_for_customer',
+        ], ['X-Organization-Id' => $this->org->id])
+        ->assertOk();
+
+    Queue::assertPushed(ExecuteAutomationRulesJob::class, function ($job) use ($ticket) {
+        return $job->inboxId === $ticket->inbox_id
+            && $job->eventType === 'ticket_waiting_for_customer'
+            && $job->ticketId === $ticket->id;
+    });
+});
+
+test('update to waiting_for_customer creates Dutch activity log entry', function () {
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => $this->inbox->id,
+        'requester_id' => $this->contact->id,
+        'status' => TicketStatus::InProgress,
+    ]);
+
+    $this->actingAs($this->user)
+        ->patchJson("/api/v1/tickets/{$ticket->id}", [
+            'status' => 'waiting_for_customer',
+        ], ['X-Organization-Id' => $this->org->id])
+        ->assertOk();
+
+    $log = ActivityLog::where('event_type', 'status_changed')->first();
+    expect($log)->not->toBeNull();
+    expect($log->details['old_value'])->toBe('In behandeling');
+    expect($log->details['new_value'])->toBe('Wacht op klant');
 });
 
 test('store returns 422 for missing required fields', function () {

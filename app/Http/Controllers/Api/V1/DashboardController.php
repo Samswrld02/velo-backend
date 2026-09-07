@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
-use App\Models\Ticket;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 
@@ -26,12 +25,17 @@ class DashboardController extends Controller
         $avgResponseHours = $this->computeAvgHours($orgId, 'first_response_at');
         $avgResolutionHours = $this->computeAvgHours($orgId, 'resolved_at');
 
-        $thisWeekCount = Ticket::whereBetween('created_at', [
-            now()->startOfWeek(),
-            now()->endOfWeek(),
-        ])->count();
+        $thisWeekCount = DB::table('tickets')
+            ->where('organization_id', $orgId)
+            ->whereBetween('created_at', [
+                now()->startOfWeek(),
+                now()->endOfWeek(),
+            ])->count();
 
-        $slaBreachedCount = Ticket::where('sla_breached', true)->count();
+        $slaBreachedCount = DB::table('tickets')
+            ->where('organization_id', $orgId)
+            ->where('sla_breached', true)
+            ->count();
 
         $slaBreachingSoonCount = DB::table('tickets')
             ->where('organization_id', $orgId)

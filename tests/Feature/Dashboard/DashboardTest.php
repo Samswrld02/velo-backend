@@ -293,6 +293,46 @@ test('stats: sla_breaching_soon_count scoped to current org', function () {
         ->assertJson(['sla_breaching_soon_count' => 0]);
 });
 
+test('stats: this_week_count is org-scoped', function () {
+    $otherOrg = Organization::factory()->create();
+    $otherInbox = Inbox::factory()->create(['organization_id' => $otherOrg->id]);
+    $otherContact = Contact::factory()->create(['organization_id' => $otherOrg->id]);
+
+    // Other org ticket created this week — must NOT count
+    Ticket::factory()->count(3)->create([
+        'organization_id' => $otherOrg->id,
+        'inbox_id' => $otherInbox->id,
+        'requester_id' => $otherContact->id,
+        'created_at' => now(),
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/dashboard/stats', $this->headers);
+
+    $response->assertOk()
+        ->assertJson(['this_week_count' => 0]);
+});
+
+test('stats: sla_breached_count is org-scoped', function () {
+    $otherOrg = Organization::factory()->create();
+    $otherInbox = Inbox::factory()->create(['organization_id' => $otherOrg->id]);
+    $otherContact = Contact::factory()->create(['organization_id' => $otherOrg->id]);
+
+    // Other org breached tickets — must NOT count
+    Ticket::factory()->count(4)->create([
+        'organization_id' => $otherOrg->id,
+        'inbox_id' => $otherInbox->id,
+        'requester_id' => $otherContact->id,
+        'sla_breached' => true,
+    ]);
+
+    $response = $this->actingAs($this->user)
+        ->getJson('/api/v1/dashboard/stats', $this->headers);
+
+    $response->assertOk()
+        ->assertJson(['sla_breached_count' => 0]);
+});
+
 test('stats: returns this_week_count', function () {
     // This week
     Ticket::factory()->count(3)->create([

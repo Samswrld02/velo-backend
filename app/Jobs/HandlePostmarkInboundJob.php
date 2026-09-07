@@ -10,6 +10,7 @@ use App\Enums\TicketStatus;
 use App\Enums\TicketType;
 use App\Events\MessageCreated;
 use App\Events\TicketUpdated;
+use App\Models\ActivityLog;
 use App\Models\Contact;
 use App\Models\Inbox;
 use App\Models\Notification;
@@ -82,6 +83,11 @@ class HandlePostmarkInboundJob implements ShouldQueue
         // Extract message fields
         $subject = mb_substr($this->payload['Subject'] ?? '(geen onderwerp)', 0, 500);
         $postmarkMessageId = $this->payload['MessageID'] ?? null;
+
+        // Extract RFC 2822 Message-ID from Postmark's Headers array (case-insensitive)
+        $postmarkHeaders = collect($this->payload['Headers'] ?? [])
+            ->keyBy(fn (array $h): string => strtolower($h['Name']));
+        $rfcMessageId = $postmarkHeaders->get('message-id')['Value'] ?? null;
         $emailDate = ! empty($this->payload['Date'])
             ? Carbon::parse($this->payload['Date'])
             : now();
@@ -140,10 +146,27 @@ class HandlePostmarkInboundJob implements ShouldQueue
                 ->first();
         }
 
+        // Fallback: thread via In-Reply-To header (RFC 2822)
+        if ($existingTicket === null) {
+            $inReplyTo = $postmarkHeaders->get('in-reply-to')['Value'] ?? null;
+            if ($inReplyTo !== null) {
+                $parentMessage = TicketMessage::withoutGlobalScopes()
+                    ->where('rfc_message_id', $inReplyTo)
+                    ->whereHas('ticket', fn ($q) => $q->withoutGlobalScopes()
+                        ->where('organization_id', $inbox->organization_id))
+                    ->first();
+                if ($parentMessage !== null) {
+                    $existingTicket = Ticket::withoutGlobalScopes()
+                        ->where('id', $parentMessage->ticket_id)
+                        ->first();
+                }
+            }
+        }
+
         if ($existingTicket) {
-            $this->addMessageToExistingTicket($existingTicket, $contact, $inbox, $body, $postmarkMessageId, $emailDate);
+            $this->addMessageToExistingTicket($existingTicket, $contact, $inbox, $body, $postmarkMessageId, $emailDate, $slaService, $rfcMessageId);
         } else {
-            $this->createNewTicket($inbox, $contact, $subject, $body, $postmarkMessageId, $emailDate, $fromName, $slaService);
+            $this->createNewTicket($inbox, $contact, $subject, $body, $postmarkMessageId, $emailDate, $fromName, $slaService, $rfcMessageId);
         }
     }
 
@@ -154,6 +177,8 @@ class HandlePostmarkInboundJob implements ShouldQueue
         string $body,
         ?string $postmarkMessageId,
         Carbon $emailDate,
+        SlaService $slaService,
+        ?string $rfcMessageId = null,
     ): void {
         $message = new TicketMessage([
             'ticket_id' => $ticket->id,
@@ -163,6 +188,7 @@ class HandlePostmarkInboundJob implements ShouldQueue
             'body' => $body,
             'via' => 'email',
             'gmail_message_id' => $postmarkMessageId,
+            'rfc_message_id' => $rfcMessageId,
         ]);
         $message->created_at = $emailDate;
         $message->save();
@@ -173,12 +199,46 @@ class HandlePostmarkInboundJob implements ShouldQueue
         if ($ticket->status === TicketStatus::Closed) {
             Ticket::withoutGlobalScopes()
                 ->where('id', $ticket->id)
-                ->update(['status' => TicketStatus::New->value, 'closed_at' => null]);
+                ->update([
+                    'status' => TicketStatus::New->value,
+                    'closed_at' => null,
+                    'sla_breached' => false,
+                    'sla_warning_sent_at' => null,
+                ]);
+
+            $slaService->calculateDeadline($ticket);
+
+            ActivityLog::create([
+                'organization_id' => $inbox->organization_id,
+                'inbox_id' => $inbox->id,
+                'ticket_id' => $ticket->id,
+                'ticket_number' => $ticket->ticket_number,
+                'ticket_subject' => $ticket->subject,
+                'event_type' => 'status_changed',
+                'actor_name' => $contact->name,
+                'actor_id' => null,
+                'details' => [
+                    'old_value' => 'Gesloten',
+                    'new_value' => 'Nieuw',
+                ],
+            ]);
         }
 
         TicketUpdated::dispatch($ticket->id, $inbox->organization_id, 'updated');
 
         ExecuteAutomationRulesJob::dispatch($inbox->id, 'message_added', $ticket->id);
+
+        ActivityLog::create([
+            'organization_id' => $inbox->organization_id,
+            'inbox_id' => $inbox->id,
+            'ticket_id' => $ticket->id,
+            'ticket_number' => $ticket->ticket_number,
+            'ticket_subject' => $ticket->subject,
+            'event_type' => 'customer_replied',
+            'actor_name' => $contact->name,
+            'actor_id' => null,
+            'details' => ['senderName' => $contact->name],
+        ]);
     }
 
     private function createNewTicket(
@@ -190,6 +250,7 @@ class HandlePostmarkInboundJob implements ShouldQueue
         Carbon $emailDate,
         string $fromName,
         SlaService $slaService,
+        ?string $rfcMessageId = null,
     ): void {
         // Strip Re:/Fwd:/FW:/AW:/Antw: prefixes
         $cleanSubject = trim(preg_replace('/^(Re:|Fwd:|FW:|AW:|Antw:)\s*/i', '', $subject));
@@ -209,6 +270,18 @@ class HandlePostmarkInboundJob implements ShouldQueue
             'channel' => TicketChannel::Email,
         ]);
 
+        ActivityLog::create([
+            'organization_id' => $inbox->organization_id,
+            'inbox_id' => $inbox->id,
+            'ticket_id' => $ticket->id,
+            'ticket_number' => $ticket->ticket_number,
+            'ticket_subject' => $cleanSubject,
+            'event_type' => 'ticket_created',
+            'actor_name' => $contact->name,
+            'actor_id' => null,
+            'details' => [],
+        ]);
+
         TicketUpdated::dispatch($ticket->id, $inbox->organization_id, 'created');
 
         $slaService->calculateDeadline($ticket);
@@ -221,6 +294,7 @@ class HandlePostmarkInboundJob implements ShouldQueue
             'body' => $body,
             'via' => 'email',
             'gmail_message_id' => $postmarkMessageId,
+            'rfc_message_id' => $rfcMessageId,
         ]);
         $message->created_at = $emailDate;
         $message->save();
@@ -239,9 +313,6 @@ class HandlePostmarkInboundJob implements ShouldQueue
 
         ExecuteAutomationRulesJob::dispatch($inbox->id, 'ticket_created', $ticket->id);
 
-        if ($inbox->discord_log_webhook_url) {
-            SendDiscordLogJob::dispatch($inbox->id, $ticket->id, 'ticket_created');
-        }
     }
 
     /**
