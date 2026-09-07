@@ -50,16 +50,6 @@ class GmailOAuthController extends Controller
             'client_secret' => $clientSecret,
         ]);
 
-        $whitelisted = OAuthRedirectWhitelist::where('uri', $validated['redirect_uri'])
-            ->where('is_active', true)
-            ->exists();
-
-        if (! $whitelisted) {
-            return response()->json([
-                'message' => 'Ongeldige redirect URI.',
-            ], 403);
-        }
-
         try {
             $tokens = $this->gmailService->exchangeAuthCode(
                 $validated['code'],
