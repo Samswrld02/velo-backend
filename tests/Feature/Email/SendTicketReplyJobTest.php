@@ -651,6 +651,107 @@ it('uses the most recent rfc_message_id for threading', function (): void {
     );
 });
 
+// --- Quoted reply chain ---
+
+it('includes quoted body of previous message via Postmark', function (): void {
+    $previousMessage = TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $this->contact->id,
+        'body' => '<p>Ik heb een vraag over mijn bestelling.</p>',
+        'created_at' => now()->subHour(),
+    ]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(function ($request) {
+        $data = $request->data();
+
+        return str_contains($request->url(), 'postmarkapp.com')
+            && str_contains($data['HtmlBody'], 'velo-mail-quote')
+            && str_contains($data['HtmlBody'], 'Ik heb een vraag over mijn bestelling.')
+            && str_contains($data['HtmlBody'], 'Jan de Vries');
+    });
+});
+
+it('includes quoted body of previous message via Gmail', function (): void {
+    $this->inbox->update([
+        'connection_type' => 'gmail',
+        'gmail_credentials' => [
+            'access_token' => 'test-token',
+            'refresh_token' => 'test-refresh',
+            'expires_at' => now()->addHour()->getTimestampMs(),
+            'connected' => true,
+            'client_id' => 'test-client-id',
+            'client_secret' => 'test-client-secret',
+        ],
+    ]);
+
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $this->contact->id,
+        'body' => '<p>Gmail vorig bericht.</p>',
+        'created_at' => now()->subHour(),
+    ]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(function ($request) {
+        if (! str_contains($request->url(), 'gmail.googleapis.com/gmail/v1/users/me/messages/send')) {
+            return false;
+        }
+
+        $raw = $request->data()['raw'] ?? '';
+        $decoded = base64_decode(strtr($raw, '-_', '+/'));
+
+        return str_contains($decoded, 'velo-mail-quote')
+            && str_contains($decoded, 'Gmail vorig bericht.');
+    });
+});
+
+it('does not append quote when no previous message exists', function (): void {
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(function ($request) {
+        $data = $request->data();
+
+        return str_contains($request->url(), 'postmarkapp.com')
+            && ! str_contains($data['HtmlBody'], 'velo-mail-quote');
+    });
+});
+
+it('prefers in_reply_to_message_id over fallback query for quote', function (): void {
+    $olderMessage = TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $this->contact->id,
+        'body' => '<p>Dit is het oudere bericht.</p>',
+        'created_at' => now()->subHours(2),
+    ]);
+
+    $newerMessage = TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $this->contact->id,
+        'body' => '<p>Dit is het nieuwere bericht.</p>',
+        'created_at' => now()->subHour(),
+    ]);
+
+    // Explicitly link to the older message via in_reply_to_message_id
+    $this->message->update(['in_reply_to_message_id' => $olderMessage->id]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(function ($request) {
+        $data = $request->data();
+
+        return str_contains($request->url(), 'postmarkapp.com')
+            && str_contains($data['HtmlBody'], 'Dit is het oudere bericht.')
+            && ! str_contains($data['HtmlBody'], 'Dit is het nieuwere bericht.');
+    });
+});
+
 it('logs critical when job permanently fails', function (): void {
     Log::spy();
 

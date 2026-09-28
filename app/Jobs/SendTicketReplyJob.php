@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Enums\MessageAuthorType;
 use App\Models\EmailTemplate;
 use App\Models\TicketMessage;
 use App\Services\GmailService;
@@ -37,6 +38,9 @@ class SendTicketReplyJob implements ShouldQueue
             'ticket.organization',
             'ticket.requester',
             'ticket.assignee',
+            'inReplyTo',
+            'inReplyTo.authorContact',
+            'inReplyTo.authorUser',
         ])->find($this->messageId);
 
         if (! $message) {
@@ -99,6 +103,36 @@ class SendTicketReplyJob implements ShouldQueue
                 $subject = $templateService->substitute($template->subject, $variables);
                 $bodyHtml = $templateService->substitute($template->body_html, $variables);
             }
+        }
+
+        // Append quoted previous message for mail conversation continuity.
+        // Prefer the explicitly linked parent; fall back to the most recent
+        // preceding message in the thread (may be null for the first reply).
+        $parentMessage = $message->inReplyTo
+            ?? TicketMessage::withoutGlobalScopes()
+                ->where('ticket_id', $ticket->id)
+                ->where('id', '!=', $message->id)
+                ->whereNotNull('body')
+                ->where('body', '!=', '')
+                ->latest('created_at')
+                ->first();
+
+        if ($parentMessage && $parentMessage->body) {
+            $parentDate = $parentMessage->created_at?->format('D, d M Y') ?? '';
+            $parentAuthor = $parentMessage->author_type === MessageAuthorType::Contact
+                ? ($parentMessage->authorContact?->name ?? $parentMessage->authorUser?->name ?? 'Onbekend')
+                : ($parentMessage->authorUser?->name ?? 'Onbekend');
+
+            $label = htmlspecialchars("Op {$parentDate} schreef {$parentAuthor}:", ENT_QUOTES | ENT_HTML5);
+
+            $quotedHtml = <<<HTML
+                <div class="velo-mail-quote" style="margin-top:1em;padding-left:1ex;border-left:2px solid #ccc">
+                    <p style="color:#555;font-size:.85em;margin:0 0 .5em">{$label}</p>
+                    <blockquote style="margin:0;padding:0">{$parentMessage->body}</blockquote>
+                </div>
+                HTML;
+
+            $bodyHtml .= $quotedHtml;
         }
 
         $from = $inbox->reply_from_email ?: $inbox->email_address ?: config('mail.from.address');
