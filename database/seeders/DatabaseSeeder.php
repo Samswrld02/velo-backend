@@ -20,7 +20,7 @@ class DatabaseSeeder extends Seeder
         User::factory()->create([
             'name' => 'Test User',
             'email' => '123@gmail.com',
-            'password' => '123456'
+            'password' => '123456',
         ]);
 
     }

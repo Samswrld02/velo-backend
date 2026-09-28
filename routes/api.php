@@ -83,7 +83,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::post('organizations/{organization}/logo', [AdminOrganizationController::class, 'uploadLogo'])
                 ->name('organizations.logo');
             // Trello Commands (BE-25)
-            Route::apiResource('trello-commands', TrelloCommandController::class);
+            Route::apiResource('trello-commands', TrelloCommandController::class)->middleware('org');
         });
 
         // Org-scoped routes (BE-05: SetCurrentOrganization middleware)

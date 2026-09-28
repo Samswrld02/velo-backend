@@ -13,6 +13,9 @@ beforeEach(function () {
     $this->user = User::factory()->create();
     UserRole::create(['user_id' => $this->user->id, 'role' => AppRole::User]);
 
+    $this->admin = User::factory()->create();
+    UserRole::create(['user_id' => $this->admin->id, 'role' => AppRole::Admin]);
+
     $this->org = Organization::factory()->create();
     OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $this->user->id]);
 
@@ -93,7 +96,7 @@ test('show cross-org pattern returns 404', function () {
 });
 
 test('store creates pattern and returns 201', function () {
-    $response = $this->actingAs($this->user)
+    $response = $this->actingAs($this->admin)
         ->postJson('/api/v1/email-block-patterns', [
             'pattern' => 'noreply@example.com',
             'match_type' => 'exact',
@@ -104,11 +107,11 @@ test('store creates pattern and returns 201', function () {
         ->assertJsonPath('pattern', 'noreply@example.com')
         ->assertJsonPath('match_type', 'exact')
         ->assertJsonPath('organization_id', $this->org->id)
-        ->assertJsonPath('created_by', $this->user->id);
+        ->assertJsonPath('created_by', $this->admin->id);
 });
 
 test('store sets organization_id and created_by automatically', function () {
-    $this->actingAs($this->user)
+    $this->actingAs($this->admin)
         ->postJson('/api/v1/email-block-patterns', [
             'pattern' => 'test@',
             'match_type' => 'starts_with',
@@ -117,7 +120,7 @@ test('store sets organization_id and created_by automatically', function () {
 
     $pattern = EmailBlockPattern::first();
     expect($pattern->organization_id)->toBe($this->org->id);
-    expect($pattern->created_by)->toBe($this->user->id);
+    expect($pattern->created_by)->toBe($this->admin->id);
 });
 
 test('store with invalid match_type returns 422', function () {
@@ -141,7 +144,7 @@ test('store with invalid regex returns 422', function () {
 });
 
 test('store with valid regex succeeds', function () {
-    $this->actingAs($this->user)
+    $this->actingAs($this->admin)
         ->postJson('/api/v1/email-block-patterns', [
             'pattern' => '^noreply@.*\.com$',
             'match_type' => 'regex',
@@ -158,7 +161,7 @@ test('update toggles is_active', function () {
         'created_by' => $this->user->id,
     ]);
 
-    $response = $this->actingAs($this->user)
+    $response = $this->actingAs($this->admin)
         ->patchJson("/api/v1/email-block-patterns/{$pattern->id}", [
             'is_active' => false,
         ], ['X-Organization-Id' => $this->org->id]);
@@ -191,7 +194,7 @@ test('destroy deletes pattern and returns 204', function () {
         'created_by' => $this->user->id,
     ]);
 
-    $this->actingAs($this->user)
+    $this->actingAs($this->admin)
         ->deleteJson("/api/v1/email-block-patterns/{$pattern->id}", [], ['X-Organization-Id' => $this->org->id])
         ->assertNoContent();
 

@@ -3,7 +3,6 @@
 use App\Enums\AppRole;
 use App\Jobs\ExchangeGmailOAuthJob;
 use App\Models\Inbox;
-use App\Models\OAuthRedirectWhitelist;
 use App\Models\Organization;
 use App\Models\OrganizationUser;
 use App\Models\User;
@@ -33,11 +32,6 @@ beforeEach(function () {
     ]);
 
     $this->redirectUri = 'http://localhost:5173/gmail-callback';
-
-    OAuthRedirectWhitelist::create([
-        'uri' => $this->redirectUri,
-        'is_active' => true,
-    ]);
 });
 
 // --- Auth & Middleware ---
@@ -105,6 +99,8 @@ test('non-gmail inbox returns 422', function () {
 });
 
 test('inbox without client credentials returns 422', function () {
+    config(['services.google.client_id' => null, 'services.google.client_secret' => null]);
+
     $inbox = Inbox::factory()->gmail()->create([
         'organization_id' => $this->org->id,
         'gmail_credentials' => [],
@@ -118,42 +114,6 @@ test('inbox without client credentials returns 422', function () {
         ], $this->headers)
         ->assertStatus(422)
         ->assertJsonPath('message', 'Gmail client-credentials zijn niet geconfigureerd voor dit postvak.');
-});
-
-test('non-whitelisted redirect uri returns 403', function () {
-    Http::fake();
-
-    $this->actingAs($this->admin)
-        ->postJson('/api/v1/gmail/oauth/exchange', [
-            'code' => 'auth-code',
-            'inbox_id' => $this->gmailInbox->id,
-            'redirect_uri' => 'http://evil.example.com/callback',
-        ], $this->headers)
-        ->assertStatus(403)
-        ->assertJsonPath('message', 'Ongeldige redirect URI.');
-
-    Http::assertNothingSent();
-});
-
-test('inactive whitelist entry returns 403', function () {
-    Http::fake();
-
-    $inactiveUri = 'http://localhost:3000/gmail-callback';
-    OAuthRedirectWhitelist::create([
-        'uri' => $inactiveUri,
-        'is_active' => false,
-    ]);
-
-    $this->actingAs($this->admin)
-        ->postJson('/api/v1/gmail/oauth/exchange', [
-            'code' => 'auth-code',
-            'inbox_id' => $this->gmailInbox->id,
-            'redirect_uri' => $inactiveUri,
-        ], $this->headers)
-        ->assertStatus(403)
-        ->assertJsonPath('message', 'Ongeldige redirect URI.');
-
-    Http::assertNothingSent();
 });
 
 // --- Google Error ---

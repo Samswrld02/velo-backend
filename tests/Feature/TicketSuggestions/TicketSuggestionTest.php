@@ -13,6 +13,8 @@ use App\Models\TicketMessage;
 use App\Models\User;
 use App\Models\UserRole;
 use App\Services\ClaudeCodeService;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
+use Symfony\Component\Process\Process;
 
 beforeEach(function () {
     $this->user = User::factory()->create();
@@ -173,9 +175,9 @@ test('returns empty suggestions on claude code timeout', function () {
     $this->mock(ClaudeCodeService::class, function ($mock) {
         $mock->shouldReceive('ask')
             ->once()
-            ->andThrow(new \Symfony\Component\Process\Exception\ProcessTimedOutException(
-                new \Symfony\Component\Process\Process(['ssh']),
-                \Symfony\Component\Process\Exception\ProcessTimedOutException::TYPE_GENERAL,
+            ->andThrow(new ProcessTimedOutException(
+                new Process(['ssh']),
+                ProcessTimedOutException::TYPE_GENERAL,
             ));
     });
 

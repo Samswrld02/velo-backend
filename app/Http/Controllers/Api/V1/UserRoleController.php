@@ -30,13 +30,11 @@ class UserRoleController extends Controller
 
         $users = QueryBuilder::for(User::class)
             ->allowedFilters(
-                // MySQL uses backslash as the default ESCAPE character for LIKE patterns.
-                // This escaping relies on that default behaviour (no explicit ESCAPE clause needed).
                 AllowedFilter::callback('search', function ($query, $value): void {
-                    $safe = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
+                    $safe = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $value);
                     $query->where(function ($q) use ($safe): void {
-                        $q->where('name', 'like', "%{$safe}%")
-                            ->orWhere('email', 'like', "%{$safe}%");
+                        $q->whereRaw("name LIKE ? ESCAPE '!'", ["%{$safe}%"])
+                            ->orWhereRaw("email LIKE ? ESCAPE '!'", ["%{$safe}%"]);
                     });
                 }),
             )

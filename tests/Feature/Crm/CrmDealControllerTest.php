@@ -248,6 +248,7 @@ test('update modifies deal fields', function () {
 test('destroy deletes deal', function () {
     $deal = CrmDeal::factory()->create([
         'organization_id' => $this->org->id,
+        'owner_id' => $this->user->id,
         'pipeline_id' => $this->pipeline->id,
         'stage_id' => $this->stage->id,
     ]);

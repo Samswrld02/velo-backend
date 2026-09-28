@@ -13,6 +13,9 @@ beforeEach(function () {
     $this->user = User::factory()->create();
     UserRole::create(['user_id' => $this->user->id, 'role' => AppRole::User]);
 
+    $this->admin = User::factory()->create();
+    UserRole::create(['user_id' => $this->admin->id, 'role' => AppRole::Admin]);
+
     $this->org = Organization::factory()->create();
     OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $this->user->id]);
 
@@ -48,7 +51,7 @@ test('index returns 404 for cross-org pipeline', function () {
 // --- Store ---
 
 test('store creates stage in pipeline', function () {
-    $response = $this->actingAs($this->user)
+    $response = $this->actingAs($this->admin)
         ->postJson("/api/v1/crm/pipelines/{$this->pipeline->id}/stages", [
             'name' => 'New Stage',
             'color' => '#ff5733',
@@ -98,7 +101,7 @@ test('show returns 404 for stage from different pipeline', function () {
 test('update modifies stage fields', function () {
     $stage = CrmPipelineStage::factory()->create(['pipeline_id' => $this->pipeline->id, 'name' => 'Old']);
 
-    $this->actingAs($this->user)
+    $this->actingAs($this->admin)
         ->patchJson("/api/v1/crm/pipelines/{$this->pipeline->id}/stages/{$stage->id}", [
             'name' => 'Updated',
             'color' => '#aabbcc',
@@ -111,7 +114,7 @@ test('update modifies stage fields', function () {
 test('update populates updated_at timestamp', function () {
     $stage = CrmPipelineStage::factory()->create(['pipeline_id' => $this->pipeline->id, 'name' => 'Original']);
 
-    $this->actingAs($this->user)
+    $this->actingAs($this->admin)
         ->patchJson("/api/v1/crm/pipelines/{$this->pipeline->id}/stages/{$stage->id}", [
             'name' => 'Changed',
         ], $this->headers)
@@ -125,7 +128,7 @@ test('update populates updated_at timestamp', function () {
 test('destroy deletes stage', function () {
     $stage = CrmPipelineStage::factory()->create(['pipeline_id' => $this->pipeline->id]);
 
-    $this->actingAs($this->user)
+    $this->actingAs($this->admin)
         ->deleteJson("/api/v1/crm/pipelines/{$this->pipeline->id}/stages/{$stage->id}", [], $this->headers)
         ->assertNoContent();
 
@@ -140,7 +143,7 @@ test('destroy returns 422 when stage has deals', function () {
         'stage_id' => $stage->id,
     ]);
 
-    $this->actingAs($this->user)
+    $this->actingAs($this->admin)
         ->deleteJson("/api/v1/crm/pipelines/{$this->pipeline->id}/stages/{$stage->id}", [], $this->headers)
         ->assertStatus(422)
         ->assertJsonPath('message', 'Stage heeft actieve deals en kan niet worden verwijderd.');

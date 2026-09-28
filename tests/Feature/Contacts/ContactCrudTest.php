@@ -11,6 +11,9 @@ beforeEach(function () {
     $this->user = User::factory()->create();
     UserRole::create(['user_id' => $this->user->id, 'role' => AppRole::User]);
 
+    $this->admin = User::factory()->create();
+    UserRole::create(['user_id' => $this->admin->id, 'role' => AppRole::Admin]);
+
     $this->org = Organization::factory()->create();
     OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $this->user->id]);
 
@@ -365,7 +368,7 @@ test('update returns 404 for contact in another organization', function () {
 test('destroy deletes contact and returns 204', function () {
     $contact = Contact::factory()->create(['organization_id' => $this->org->id]);
 
-    $this->actingAs($this->user)
+    $this->actingAs($this->admin)
         ->deleteJson("/api/v1/contacts/{$contact->id}", [], $this->headers)
         ->assertNoContent();
 

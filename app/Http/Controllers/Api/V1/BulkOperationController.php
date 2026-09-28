@@ -135,11 +135,11 @@ class BulkOperationController extends Controller
         TicketAssignee::where('ticket_id', $ticket->id)->delete();
 
         $previousAssigneeIds = $snapshot['assignee_ids'] ?? [];
-        if (! empty($previousAssigneeIds)) {
-            TicketAssignee::insert(array_map(fn (string $userId) => [
+        foreach ($previousAssigneeIds as $userId) {
+            TicketAssignee::create([
                 'ticket_id' => $ticket->id,
                 'user_id' => $userId,
-            ], $previousAssigneeIds));
+            ]);
         }
     }
 }
