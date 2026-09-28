@@ -267,7 +267,14 @@ class DiscordService
     private function sendWebhook(string $url, array $payload): void
     {
         try {
-            Http::post($url, $payload);
+            $response = Http::post($url, $payload);
+
+            if (! $response->successful()) {
+                Log::warning('Discord webhook returned non-2xx response', [
+                    'status' => $response->status(),
+                    'body' => mb_substr($response->body(), 0, 200),
+                ]);
+            }
         } catch (\Throwable $e) {
             Log::error('Discord webhook failed: '.$e->getMessage(), [
                 'url' => $url,

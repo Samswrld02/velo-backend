@@ -9,6 +9,7 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Support\Facades\Log;
 
 class SendDiscordLogJob implements ShouldQueue
 {
@@ -59,5 +60,15 @@ class SendDiscordLogJob implements ShouldQueue
                 $this->details,
             );
         }
+    }
+
+    public function failed(\Throwable $exception): void
+    {
+        Log::error('SendDiscordLogJob failed', [
+            'inbox_id' => $this->inboxId,
+            'ticket_id' => $this->ticketId,
+            'event_type' => $this->eventType,
+            'exception' => $exception->getMessage(),
+        ]);
     }
 }
