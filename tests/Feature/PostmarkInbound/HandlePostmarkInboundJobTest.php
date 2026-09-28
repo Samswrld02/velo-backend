@@ -526,6 +526,34 @@ test('resets sla fields when auto-reopening a closed ticket', function () {
     expect($ticket->sla_deadline)->not->toBeNull();
 });
 
+test('reopens resolved ticket on reply', function () {
+    $org = Organization::factory()->create();
+    $inbox = createPostmarkInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+        'status' => TicketStatus::Resolved,
+        'resolved_at' => now(),
+    ]);
+
+    $payload = fakePostmarkPayload([
+        'Subject' => "Re: [Ticket #{$ticket->ticket_number}] Opgelost ticket",
+        'From' => 'jan@example.com',
+    ]);
+
+    (new HandlePostmarkInboundJob($payload))->handle(app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $ticket->refresh();
+    expect($ticket->status)->toBe(TicketStatus::New);
+    expect($ticket->resolved_at)->toBeNull();
+});
+
 // --- Contact Handling ---
 
 test('creates new contact for unknown sender', function () {

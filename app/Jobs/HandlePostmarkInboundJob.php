@@ -195,13 +195,16 @@ class HandlePostmarkInboundJob implements ShouldQueue
 
         MessageCreated::dispatch($message->id, $ticket->id, $inbox->organization_id);
 
-        // Reopen closed tickets
-        if ($ticket->status === TicketStatus::Closed) {
+        // Reopen closed or resolved tickets
+        if (in_array($ticket->status, [TicketStatus::Closed, TicketStatus::Resolved])) {
+            $oldStatusLabel = $ticket->status === TicketStatus::Closed ? 'Gesloten' : 'Opgelost';
+
             Ticket::withoutGlobalScopes()
                 ->where('id', $ticket->id)
                 ->update([
                     'status' => TicketStatus::New->value,
                     'closed_at' => null,
+                    'resolved_at' => null,
                     'sla_breached' => false,
                     'sla_warning_sent_at' => null,
                 ]);
@@ -218,7 +221,7 @@ class HandlePostmarkInboundJob implements ShouldQueue
                 'actor_name' => $contact->name,
                 'actor_id' => null,
                 'details' => [
-                    'old_value' => 'Gesloten',
+                    'old_value' => $oldStatusLabel,
                     'new_value' => 'Nieuw',
                 ],
             ]);
