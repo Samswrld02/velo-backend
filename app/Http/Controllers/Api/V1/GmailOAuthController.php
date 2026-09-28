@@ -5,7 +5,6 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\GmailOAuth\ExchangeGmailOAuthRequest;
 use App\Models\Inbox;
-use App\Models\OAuthRedirectWhitelist;
 use App\Services\GmailService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;

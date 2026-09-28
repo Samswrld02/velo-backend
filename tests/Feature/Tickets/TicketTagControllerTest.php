@@ -13,6 +13,9 @@ beforeEach(function () {
     $this->user = User::factory()->create();
     UserRole::create(['user_id' => $this->user->id, 'role' => AppRole::User]);
 
+    $this->admin = User::factory()->create();
+    UserRole::create(['user_id' => $this->admin->id, 'role' => AppRole::Admin]);
+
     $this->org = Organization::factory()->create();
     OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $this->user->id]);
 
@@ -78,7 +81,7 @@ test('show returns tag', function () {
 test('update changes tag name and color', function () {
     $tag = TicketTag::create(['organization_id' => $this->org->id, 'name' => 'old', 'color' => '#ff0000']);
 
-    $response = $this->actingAs($this->user)
+    $response = $this->actingAs($this->admin)
         ->patchJson("/api/v1/tags/{$tag->id}", [
             'name' => 'new',
             'color' => '#00ff00',
@@ -93,7 +96,7 @@ test('update duplicate name returns 422', function () {
     TicketTag::create(['organization_id' => $this->org->id, 'name' => 'existing', 'color' => '#ff0000']);
     $tag = TicketTag::create(['organization_id' => $this->org->id, 'name' => 'other', 'color' => '#00ff00']);
 
-    $response = $this->actingAs($this->user)
+    $response = $this->actingAs($this->admin)
         ->patchJson("/api/v1/tags/{$tag->id}", [
             'name' => 'existing',
         ], ['X-Organization-Id' => $this->org->id]);
@@ -104,7 +107,7 @@ test('update duplicate name returns 422', function () {
 test('destroy deletes tag and returns 204', function () {
     $tag = TicketTag::create(['organization_id' => $this->org->id, 'name' => 'delete-me', 'color' => '#ff0000']);
 
-    $this->actingAs($this->user)
+    $this->actingAs($this->admin)
         ->deleteJson("/api/v1/tags/{$tag->id}", [], ['X-Organization-Id' => $this->org->id])
         ->assertNoContent();
 

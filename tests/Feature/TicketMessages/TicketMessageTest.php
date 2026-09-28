@@ -231,6 +231,8 @@ test('can post reply with correct defaults', function () {
 });
 
 test('reply sets first_response_at when null', function () {
+    Queue::fake();
+
     expect($this->ticket->first_response_at)->toBeNull();
 
     $this->actingAs($this->user)
@@ -244,6 +246,8 @@ test('reply sets first_response_at when null', function () {
 });
 
 test('reply does not overwrite existing first_response_at', function () {
+    Queue::fake();
+
     $originalTime = now()->subHour();
     $this->ticket->update(['first_response_at' => $originalTime]);
 
@@ -258,6 +262,8 @@ test('reply does not overwrite existing first_response_at', function () {
 });
 
 test('reply logs reply_sent to activity_log', function () {
+    Queue::fake();
+
     $this->actingAs($this->user)
         ->postJson("/api/v1/tickets/{$this->ticket->id}/reply", [
             'body' => '<p>Reply content</p>',
@@ -289,6 +295,8 @@ test('reply on cross-org ticket returns 404', function () {
 });
 
 test('reply sanitizes html body', function () {
+    Queue::fake();
+
     $this->actingAs($this->user)
         ->postJson("/api/v1/tickets/{$this->ticket->id}/reply", [
             'body' => '<p>Clean</p><script>evil()</script><a href="https://example.com">link</a>',

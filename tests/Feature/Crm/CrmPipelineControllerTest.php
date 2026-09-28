@@ -13,6 +13,9 @@ beforeEach(function () {
     $this->user = User::factory()->create();
     UserRole::create(['user_id' => $this->user->id, 'role' => AppRole::User]);
 
+    $this->admin = User::factory()->create();
+    UserRole::create(['user_id' => $this->admin->id, 'role' => AppRole::Admin]);
+
     $this->org = Organization::factory()->create();
     OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $this->user->id]);
 
@@ -73,7 +76,7 @@ test('index returns pipelines with stages ordered by order_index', function () {
 // --- Store ---
 
 test('store creates pipeline with 6 default stages', function () {
-    $response = $this->actingAs($this->user)
+    $response = $this->actingAs($this->admin)
         ->postJson('/api/v1/crm/pipelines', [
             'name' => 'Sales Pipeline',
         ], $this->headers);
@@ -94,7 +97,7 @@ test('store creates pipeline with 6 default stages', function () {
 test('store with is_default clears other default pipelines', function () {
     $existing = CrmPipeline::factory()->default()->create(['organization_id' => $this->org->id]);
 
-    $this->actingAs($this->user)
+    $this->actingAs($this->admin)
         ->postJson('/api/v1/crm/pipelines', [
             'name' => 'New Default',
             'is_default' => true,
@@ -139,7 +142,7 @@ test('show returns 404 for cross-org pipeline', function () {
 test('update modifies pipeline fields', function () {
     $pipeline = CrmPipeline::factory()->create(['organization_id' => $this->org->id, 'name' => 'Old Name']);
 
-    $this->actingAs($this->user)
+    $this->actingAs($this->admin)
         ->patchJson("/api/v1/crm/pipelines/{$pipeline->id}", [
             'name' => 'New Name',
             'description' => 'Updated description',
@@ -153,7 +156,7 @@ test('update with is_default clears other defaults', function () {
     $default = CrmPipeline::factory()->default()->create(['organization_id' => $this->org->id]);
     $other = CrmPipeline::factory()->create(['organization_id' => $this->org->id]);
 
-    $this->actingAs($this->user)
+    $this->actingAs($this->admin)
         ->patchJson("/api/v1/crm/pipelines/{$other->id}", [
             'is_default' => true,
         ], $this->headers)
@@ -169,7 +172,7 @@ test('destroy deletes pipeline and stages', function () {
     $pipeline = CrmPipeline::factory()->create(['organization_id' => $this->org->id]);
     CrmPipelineStage::factory()->create(['pipeline_id' => $pipeline->id]);
 
-    $this->actingAs($this->user)
+    $this->actingAs($this->admin)
         ->deleteJson("/api/v1/crm/pipelines/{$pipeline->id}", [], $this->headers)
         ->assertNoContent();
 
@@ -186,7 +189,7 @@ test('destroy returns 422 when pipeline has deals', function () {
         'stage_id' => $stage->id,
     ]);
 
-    $this->actingAs($this->user)
+    $this->actingAs($this->admin)
         ->deleteJson("/api/v1/crm/pipelines/{$pipeline->id}", [], $this->headers)
         ->assertStatus(422)
         ->assertJsonPath('message', 'Pipeline heeft actieve deals en kan niet worden verwijderd.');

@@ -287,6 +287,7 @@ test('show returns 404 for cross-org activity', function () {
 test('update modifies activity fields', function () {
     $activity = CrmActivity::factory()->create([
         'organization_id' => $this->org->id,
+        'created_by' => $this->user->id,
         'title' => 'Old Title',
         'priority' => 'normal',
     ]);
@@ -306,6 +307,7 @@ test('update modifies activity fields', function () {
 test('update auto-sets completed_at when toggling is_completed to true', function () {
     $activity = CrmActivity::factory()->create([
         'organization_id' => $this->org->id,
+        'created_by' => $this->user->id,
         'is_completed' => false,
         'completed_at' => null,
     ]);
@@ -324,6 +326,7 @@ test('update auto-sets completed_at when toggling is_completed to true', functio
 test('update clears completed_at when toggling is_completed to false', function () {
     $activity = CrmActivity::factory()->completed()->create([
         'organization_id' => $this->org->id,
+        'created_by' => $this->user->id,
     ]);
 
     $response = $this->actingAs($this->user)
@@ -351,6 +354,7 @@ test('update returns 404 for cross-org activity', function () {
 test('destroy deletes activity', function () {
     $activity = CrmActivity::factory()->create([
         'organization_id' => $this->org->id,
+        'created_by' => $this->user->id,
     ]);
 
     $this->actingAs($this->user)
