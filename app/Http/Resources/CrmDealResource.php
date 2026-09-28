@@ -28,12 +28,28 @@ class CrmDealResource extends JsonResource
             'stage_changed_at' => $this->stage_changed_at?->toISOString(),
             'rotting_days' => $this->rotting_days,
             'is_rotting' => $this->computeIsRotting(),
+            'days_since_activity' => $this->computeDaysSinceActivity(),
             'contact' => new ContactResource($this->whenLoaded('contact')),
             'owner' => new UserResource($this->whenLoaded('owner')),
             'stage' => new CrmPipelineStageResource($this->whenLoaded('stage')),
             'created_at' => $this->created_at->toISOString(),
             'updated_at' => $this->updated_at->toISOString(),
         ];
+    }
+
+    private function computeDaysSinceActivity(): ?int
+    {
+        if ($this->relationLoaded('stage') && $this->stage) {
+            if ($this->stage->is_won || $this->stage->is_lost) {
+                return null;
+            }
+        }
+
+        if (! $this->stage_changed_at) {
+            return null;
+        }
+
+        return (int) $this->stage_changed_at->diffInDays(now());
     }
 
     private function computeIsRotting(): bool

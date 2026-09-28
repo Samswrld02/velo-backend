@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\CheckDealRotJob;
 use App\Jobs\CheckSlaDeadlinesJob;
 use App\Jobs\ProcessScheduledAutomationRulesJob;
 use App\Jobs\SyncGmailInboxJob;
@@ -24,4 +25,9 @@ Schedule::job(CheckSlaDeadlinesJob::class)
 Schedule::job(ProcessScheduledAutomationRulesJob::class)
     ->everyFifteenMinutes()
     ->name('process-scheduled-automation-rules')
+    ->withoutOverlapping();
+
+Schedule::job(CheckDealRotJob::class)
+    ->everyFifteenMinutes()
+    ->name('check-deal-rot')
     ->withoutOverlapping();

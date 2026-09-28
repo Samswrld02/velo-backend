@@ -7,6 +7,11 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+/**
+ * @property string|null $inbox_id
+ * @property string|null $crm_deal_id
+ * @property string|null $user_id
+ */
 class Notification extends Model
 {
     use HasUuids;
@@ -19,6 +24,8 @@ class Notification extends Model
     protected $fillable = [
         'inbox_id',
         'ticket_id',
+        'crm_deal_id',
+        'user_id',
         'type',
         'customer_name',
         'subject',
@@ -35,7 +42,12 @@ class Notification extends Model
         });
 
         static::created(function (self $notification): void {
-            $organizationId = $notification->inbox()->withoutGlobalScopes()->value('organization_id');
+            $organizationId = $notification->inbox_id
+                ? $notification->inbox()->withoutGlobalScopes()->value('organization_id')
+                : ($notification->crm_deal_id
+                    ? $notification->crmDeal()->withoutGlobalScopes()->value('organization_id')
+                    : null);
+
             if ($organizationId) {
                 NotificationCreated::dispatch(
                     $notification->id,
@@ -65,5 +77,15 @@ class Notification extends Model
     public function ticket(): BelongsTo
     {
         return $this->belongsTo(Ticket::class);
+    }
+
+    public function crmDeal(): BelongsTo
+    {
+        return $this->belongsTo(CrmDeal::class);
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
     }
 }
