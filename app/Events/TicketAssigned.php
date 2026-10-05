@@ -2,7 +2,6 @@
 
 namespace App\Events;
 
-use App\Models\Organization;
 use App\Models\TicketAssignee;
 use App\Models\User;
 use Illuminate\Broadcasting\Channel;

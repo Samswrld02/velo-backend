@@ -23,7 +23,7 @@ Broadcast::channel('ticket.{ticketId}', function (User $user, string $ticketId):
     if ($user->isAdmin() || InboxUser::where('inbox_id', $ticket->inbox_id)
         ->where('user_id', $user->id)
         ->exists() || TicketAssignee::where('user_id', $user->id)
-        ->where("ticket_id", $ticket->id)) {
+        ->where('ticket_id', $ticket->id)) {
         return ['id' => $user->id, 'name' => $user->name];
     }
 
