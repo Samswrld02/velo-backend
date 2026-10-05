@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Enums\ErrorCode;
+use App\Events\TicketAssigned;
 use App\Events\TicketUpdated;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Ticket\StoreTicketAssigneeRequest;
@@ -49,7 +50,11 @@ class TicketAssigneeController extends Controller
             return response()->json(['message' => 'Medewerker is al toegewezen aan dit ticket.', 'code' => ErrorCode::AssigneeAlreadyExists->value], 422);
         }
 
-        $assignee->load('user');
+        // loads the relationships
+        $assignee->load(['user', 'ticket']);
+
+        // dispatch assignment event
+        TicketAssigned::dispatch($assignee, $user, $organizationId);
 
         ActivityLog::create([
             'organization_id' => $organizationId,
