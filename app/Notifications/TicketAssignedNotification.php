@@ -38,7 +38,7 @@ class TicketAssignedNotification extends Notification implements ShouldQueue
     {
         return (new MailMessage)
             ->subject('ticket assigned notification')
-            ->line("{$this->assignedBy->name} has assigned you to ticket {$this->assignee->ticket->number}")
+            ->line("{$this->assignedBy->name} has assigned you to ticket {$this->assignee->ticket->ticket_number}")
             ->line("subject of the ticket is: {$this->assignee->ticket->subject}")
             ->action('Go see the ticket', config('app.frontend_url')."/tickets/{$this->assignee->ticket->id}")
             ->line('Thank you for using our application!');
