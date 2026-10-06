@@ -170,7 +170,10 @@ class TicketController extends Controller
                     ->with('user')
                     ->get()
                     ->pluck('user');
-                TicketOpened::dispatch($users, $user, $ticket);
+
+                if ($users->isNotEmpty()) {
+                    TicketOpened::dispatch($users, $user, $ticket);
+                }
             }
         }
 
@@ -217,7 +220,7 @@ class TicketController extends Controller
 
         TicketUpdated::dispatch($ticket->id, $ticket->organization_id, 'updated');
 
-        if (isset($validated['status']) && $validated['status'] !== $originalStatus) {
+        if ($ticket->inbox_id !== null && isset($validated['status']) && $validated['status'] !== $originalStatus) {
             if ($ticket->status === TicketStatus::Closed) {
                 ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'ticket_closed', $ticket->id);
             }
@@ -231,7 +234,7 @@ class TicketController extends Controller
             }
         }
 
-        if (isset($validated['priority']) && $validated['priority'] !== $originalPriority) {
+        if ($ticket->inbox_id !== null && isset($validated['priority']) && $validated['priority'] !== $originalPriority) {
             ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'priority_changed', $ticket->id);
         }
 

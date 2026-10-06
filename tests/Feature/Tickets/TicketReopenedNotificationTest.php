@@ -43,6 +43,7 @@ beforeEach(function () {
 test('reopening a closed or resolved ticket dispatches TicketOpened', function (TicketStatus $from, TicketStatus $to) {
     Event::fake([TicketOpened::class, TicketUpdated::class]);
     $ticket = ($this->createTicket)($from);
+    TicketAssignee::create(['ticket_id' => $ticket->id, 'user_id' => User::factory()->create()->id]);
 
     ($this->updateStatus)($ticket, ['status' => $to->value])->assertOk();
 
@@ -144,4 +145,13 @@ test('reopened mail contains subject, initiator and link to the ticket', functio
     expect($body)->toContain($ticket->subject)
         ->and($body)->toContain($this->user->name)
         ->and($mail->actionUrl)->toBe(config('app.frontend_url')."/tickets/{$ticket->id}");
+});
+
+test('reopening a ticket without assignees does not dispatch TicketOpened', function () {
+    Event::fake([TicketOpened::class, TicketUpdated::class]);
+    $ticket = ($this->createTicket)(TicketStatus::Closed);
+
+    ($this->updateStatus)($ticket, ['status' => TicketStatus::InProgress->value])->assertOk();
+
+    Event::assertNotDispatched(TicketOpened::class);
 });
