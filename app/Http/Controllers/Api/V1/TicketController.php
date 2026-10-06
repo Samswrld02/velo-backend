@@ -7,6 +7,7 @@ use App\Enums\TicketChannel;
 use App\Enums\TicketPriority;
 use App\Enums\TicketStatus;
 use App\Enums\TicketType;
+use App\Events\TicketOpened;
 use App\Events\TicketUpdated;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Ticket\StoreTicketRequest;
@@ -161,6 +162,19 @@ class TicketController extends Controller
         if (isset($validated['status'])) {
             $newStatus = TicketStatus::from($validated['status']);
             $validated = array_merge($validated, $this->statusTimestamps($newStatus, $ticket));
+
+            // check if ticket was openend again
+            if ($this->isOpened($ticket->status, $newStatus)) {
+                // get all users assigned to ticket
+                $users = TicketAssignee::Where('ticket_id', $ticket->id)
+                    ->with('user')
+                    ->get()
+                    ->pluck('user');
+
+                if ($users->isNotEmpty()) {
+                    TicketOpened::dispatch($users, $user, $ticket);
+                }
+            }
         }
 
         $classifiableFields = ['priority', 'type', 'category', 'tags'];
@@ -175,6 +189,7 @@ class TicketController extends Controller
         }
 
         $ticket->update($validated);
+
         $ticket->refresh();
 
         foreach ($changes as $change) {
@@ -205,7 +220,7 @@ class TicketController extends Controller
 
         TicketUpdated::dispatch($ticket->id, $ticket->organization_id, 'updated');
 
-        if (isset($validated['status']) && $validated['status'] !== $originalStatus) {
+        if ($ticket->inbox_id !== null && isset($validated['status']) && $validated['status'] !== $originalStatus) {
             if ($ticket->status === TicketStatus::Closed) {
                 ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'ticket_closed', $ticket->id);
             }
@@ -219,13 +234,24 @@ class TicketController extends Controller
             }
         }
 
-        if (isset($validated['priority']) && $validated['priority'] !== $originalPriority) {
+        if ($ticket->inbox_id !== null && isset($validated['priority']) && $validated['priority'] !== $originalPriority) {
             ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'priority_changed', $ticket->id);
         }
 
         $ticket->load(['requester', 'assignees', 'inbox'])->loadCount('messages');
 
         return new TicketResource($ticket);
+    }
+
+    /**
+     * Determine whether the ticket moves from a closed state (closed or resolved) back to an open state.
+     */
+    private function isOpened(TicketStatus $originalStatus, TicketStatus $newStatus): bool
+    {
+        $closedStatuses = [TicketStatus::Closed, TicketStatus::Resolved];
+
+        return in_array($originalStatus, $closedStatuses, true)
+            && ! in_array($newStatus, $closedStatuses, true);
     }
 
     public function destroy(Request $request, Ticket $ticket): Response

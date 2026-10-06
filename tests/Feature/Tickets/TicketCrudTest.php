@@ -12,6 +12,7 @@ use App\Models\InboxUser;
 use App\Models\Organization;
 use App\Models\OrganizationUser;
 use App\Models\Ticket;
+use App\Models\TicketAssignee;
 use App\Models\User;
 use App\Models\UserRole;
 use Illuminate\Support\Facades\Event;
@@ -263,6 +264,7 @@ test('update priority change creates Dutch activity log entry', function () {
         'requester_id' => $this->contact->id,
         'priority' => TicketPriority::Normal,
     ]);
+    TicketAssignee::create(['ticket_id' => $ticket->id, 'user_id' => $this->user->id]);
 
     $this->actingAs($this->user)
         ->patchJson("/api/v1/tickets/{$ticket->id}", [
@@ -445,3 +447,27 @@ test('store dispatches ExecuteAutomationRulesJob for ticket_created', function (
             && $job->eventType === 'ticket_created';
     });
 });
+
+test('update on a ticket without inbox succeeds and skips automation jobs', function (array $payload) {
+    Queue::fake();
+
+    $ticket = Ticket::factory()->create([
+        'organization_id' => $this->org->id,
+        'inbox_id' => null,
+        'requester_id' => $this->contact->id,
+        'status' => TicketStatus::InProgress,
+        'priority' => TicketPriority::Normal,
+    ]);
+    TicketAssignee::create(['ticket_id' => $ticket->id, 'user_id' => $this->user->id]);
+
+    $this->actingAs($this->user)
+        ->patchJson("/api/v1/tickets/{$ticket->id}", $payload, ['X-Organization-Id' => $this->org->id])
+        ->assertOk();
+
+    Queue::assertNotPushed(ExecuteAutomationRulesJob::class);
+})->with([
+    'closed' => [['status' => 'closed']],
+    'on hold' => [['status' => 'on_hold']],
+    'waiting for customer' => [['status' => 'waiting_for_customer']],
+    'priority changed' => [['priority' => 'high']],
+]);
