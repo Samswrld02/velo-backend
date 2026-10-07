@@ -83,6 +83,7 @@ test('storing a text entry with a mention saves it and notifies the colleague', 
 
     expect($inAppNotification->type)->toBe('ticket_mention')
         ->and($inAppNotification->ticket_id)->toBe($this->ticket->id)
+        ->and($inAppNotification->ticket_notepad_entry_id)->toBe($entry->id)
         ->and($inAppNotification->inbox_id)->toBeNull()
         ->and($inAppNotification->customer_name)->toBe('Sam Schrijver');
 });
@@ -215,7 +216,8 @@ test('a mention notification is only visible to the mentioned user', function ()
         ->assertSuccessful()
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.type', 'ticket_mention')
-        ->assertJsonPath('data.0.ticket_id', $this->ticket->id);
+        ->assertJsonPath('data.0.ticket_id', $this->ticket->id)
+        ->assertJsonPath('data.0.ticket_notepad_entry_id', TicketNotepadEntry::sole()->id);
 
     $this->actingAs($this->user)
         ->getJson('/api/v1/notifications', $this->headers)
@@ -260,7 +262,11 @@ test('a newly mentioned user receives a realtime broadcast', function () {
 });
 
 test('UserMentionedInNotepad broadcasts on the private channel of the mentioned user', function () {
-    $event = new UserMentionedInNotepad($this->colleague, $this->user, $this->ticket);
+    $entry = $this->ticket->notepadEntries()->create([
+        'entry_type' => 'text', 'content' => 'Kun jij dit oppakken '.mention($this->colleague).'?', 'order_index' => 0, 'created_by' => $this->user->id,
+    ]);
+
+    $event = new UserMentionedInNotepad($this->colleague, $this->user, $this->ticket, $entry);
 
     expect($event->broadcastOn())->toHaveCount(1)
         ->and($event->broadcastOn()[0]->name)->toBe("private-user.{$this->colleague->id}")
@@ -270,5 +276,23 @@ test('UserMentionedInNotepad broadcasts on the private channel of the mentioned 
             'ticket_number' => $this->ticket->ticket_number,
             'subject' => $this->ticket->subject,
             'mentioned_by' => 'Sam Schrijver',
+            'entry_id' => $entry->id,
+            'preview' => 'Kun jij dit oppakken @Jan Jansen?',
         ]);
+});
+test('the mention mail shows a preview of the note and links to it', function () {
+    $entry = $this->ticket->notepadEntries()->create([
+        'entry_type' => 'text', 'content' => 'Wil jij de klant terugbellen '.mention($this->colleague).'?', 'order_index' => 0, 'created_by' => $this->user->id,
+    ]);
+
+    $mail = (new NotepadMentionNotification($this->ticket, $this->user, $entry))->toMail($this->colleague);
+
+    expect(implode(' ', $mail->introLines))->toContain('Wil jij de klant terugbellen @Jan Jansen?')
+        ->and($mail->actionUrl)->toBe(config('app.frontend_url')."/tickets/{$this->ticket->id}?tab=notepad&entry={$entry->id}");
+});
+
+test('plainTextPreview strips the mention markup and limits the length', function () {
+    $entry = new TicketNotepadEntry(['content' => 'Hoi '.mention($this->colleague).' '.str_repeat('a', 200)]);
+
+    expect($entry->plainTextPreview(20))->toBe('Hoi @Jan Jansen aaaa...');
 });

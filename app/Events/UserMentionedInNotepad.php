@@ -3,6 +3,7 @@
 namespace App\Events;
 
 use App\Models\Ticket;
+use App\Models\TicketNotepadEntry;
 use App\Models\User;
 use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
@@ -22,6 +23,7 @@ class UserMentionedInNotepad implements ShouldBroadcastNow
         public User $mentionedUser,
         public User $mentionedBy,
         public Ticket $ticket,
+        public TicketNotepadEntry $entry,
     ) {}
 
     /**
@@ -40,7 +42,7 @@ class UserMentionedInNotepad implements ShouldBroadcastNow
     }
 
     /**
-     * @return array{ticket_id: string, ticket_number: int|null, subject: string|null, mentioned_by: string}
+     * @return array{ticket_id: string, ticket_number: int|null, subject: string|null, mentioned_by: string, entry_id: string, preview: string}
      */
     public function broadcastWith(): array
     {
@@ -49,6 +51,8 @@ class UserMentionedInNotepad implements ShouldBroadcastNow
             'ticket_number' => $this->ticket->ticket_number,
             'subject' => $this->ticket->subject,
             'mentioned_by' => $this->mentionedBy->name,
+            'entry_id' => $this->entry->id,
+            'preview' => $this->entry->plainTextPreview(),
         ];
     }
 }

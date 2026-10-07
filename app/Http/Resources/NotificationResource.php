@@ -16,6 +16,7 @@ class NotificationResource extends JsonResource
             'id' => $this->id,
             'inbox_id' => $this->inbox_id,
             'ticket_id' => $this->ticket_id,
+            'ticket_notepad_entry_id' => $this->ticket_notepad_entry_id,
             'crm_deal_id' => $this->crm_deal_id,
             'user_id' => $this->user_id,
             'type' => $this->type,

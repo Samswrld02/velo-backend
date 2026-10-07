@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Support\Str;
 
 class TicketNotepadEntry extends Model
 {
@@ -43,5 +44,23 @@ class TicketNotepadEntry extends Model
     public function mentionedUsers(): BelongsToMany
     {
         return $this->belongsToMany(User::class, 'ticket_notepad_entry_mentions')->withTimestamps();
+    }
+
+    /**
+     * Deep link to this entry in the frontend: opens the notepad tab and highlights the entry.
+     */
+    public function frontendUrl(): string
+    {
+        return config('app.frontend_url')."/tickets/{$this->ticket_id}?tab=notepad&entry={$this->id}";
+    }
+
+    /**
+     * Readable preview of the content, with "@[Name](id)" shown as "@Name".
+     */
+    public function plainTextPreview(int $limit = 150): string
+    {
+        $text = preg_replace('/@\[([^\]]+)\]\([^)]+\)/', '@$1', $this->content ?? '');
+
+        return Str::limit(trim((string) $text), $limit);
     }
 }

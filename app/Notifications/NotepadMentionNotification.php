@@ -3,6 +3,7 @@
 namespace App\Notifications;
 
 use App\Models\Ticket;
+use App\Models\TicketNotepadEntry;
 use App\Models\User;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -19,6 +20,7 @@ class NotepadMentionNotification extends Notification implements ShouldQueue
     public function __construct(
         public readonly Ticket $ticket,
         public readonly User $mentionedBy,
+        public readonly TicketNotepadEntry $entry,
     ) {}
 
     /**
@@ -38,9 +40,10 @@ class NotepadMentionNotification extends Notification implements ShouldQueue
     {
         return (new MailMessage)
             ->subject("You were mentioned in ticket #{$this->ticket->ticket_number}")
-            ->line("{$this->mentionedBy->name} mentioned you in a note on ticket #{$this->ticket->ticket_number}.")
+            ->line("{$this->mentionedBy->name} mentioned you in a note on ticket #{$this->ticket->ticket_number}:")
+            ->line("\"{$this->entry->plainTextPreview()}\"")
             ->line("Subject of the ticket: {$this->ticket->subject}")
-            ->action('Go see the ticket', config('app.frontend_url')."/tickets/{$this->ticket->id}");
+            ->action('Go to the note', $this->entry->frontendUrl());
     }
 
     /**
@@ -53,6 +56,7 @@ class NotepadMentionNotification extends Notification implements ShouldQueue
         return [
             'ticket_id' => $this->ticket->id,
             'mentioned_by' => $this->mentionedBy->id,
+            'ticket_notepad_entry_id' => $this->entry->id,
         ];
     }
 }

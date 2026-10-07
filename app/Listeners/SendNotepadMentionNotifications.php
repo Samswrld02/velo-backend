@@ -21,6 +21,7 @@ class SendNotepadMentionNotifications implements ShouldQueue
         foreach ($event->mentionedUsers as $user) {
             Notification::create([
                 'ticket_id' => $ticket->id,
+                'ticket_notepad_entry_id' => $event->entry->id,
                 'user_id' => $user->id,
                 'type' => 'ticket_mention',
                 'customer_name' => $event->mentionedBy->name,
@@ -28,9 +29,9 @@ class SendNotepadMentionNotifications implements ShouldQueue
                 'ticket_number' => $ticket->ticket_number,
             ]);
 
-            $user->notify(new NotepadMentionNotification($ticket, $event->mentionedBy));
+            $user->notify(new NotepadMentionNotification($ticket, $event->mentionedBy, $event->entry));
 
-            UserMentionedInNotepad::dispatch($user, $event->mentionedBy, $ticket);
+            UserMentionedInNotepad::dispatch($user, $event->mentionedBy, $ticket, $event->entry);
         }
     }
 }
