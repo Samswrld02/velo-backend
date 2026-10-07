@@ -1,0 +1,33 @@
+<?php
+
+namespace App\Listeners;
+
+use App\Events\UsersMentionedInNotepad;
+use App\Models\Notification;
+use App\Models\Ticket;
+use App\Notifications\NotepadMentionNotification;
+use Illuminate\Contracts\Queue\ShouldQueue;
+
+class SendNotepadMentionNotifications implements ShouldQueue
+{
+    /**
+     * Create an in-app notification and send a mail to every newly mentioned user.
+     */
+    public function handle(UsersMentionedInNotepad $event): void
+    {
+        $ticket = Ticket::withoutGlobalScopes()->findOrFail($event->entry->ticket_id);
+
+        foreach ($event->mentionedUsers as $user) {
+            Notification::create([
+                'ticket_id' => $ticket->id,
+                'user_id' => $user->id,
+                'type' => 'ticket_mention',
+                'customer_name' => $event->mentionedBy->name,
+                'subject' => $ticket->subject,
+                'ticket_number' => $ticket->ticket_number,
+            ]);
+
+            $user->notify(new NotepadMentionNotification($ticket, $event->mentionedBy));
+        }
+    }
+}

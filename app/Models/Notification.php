@@ -46,7 +46,9 @@ class Notification extends Model
                 ? $notification->inbox()->withoutGlobalScopes()->value('organization_id')
                 : ($notification->crm_deal_id
                     ? $notification->crmDeal()->withoutGlobalScopes()->value('organization_id')
-                    : null);
+                    : ($notification->ticket_id
+                        ? $notification->ticket()->withoutGlobalScopes()->value('organization_id')
+                        : null));
 
             if ($organizationId) {
                 NotificationCreated::dispatch(

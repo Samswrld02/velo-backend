@@ -26,7 +26,10 @@ class NotificationController extends Controller
         $notifications = Notification::where(function ($q) use ($inboxIds, $userId, $orgId) {
             $q->whereIn('inbox_id', $inboxIds)
                 ->orWhere(fn ($sub) => $sub->where('user_id', $userId)
-                    ->whereHas('crmDeal', fn ($d) => $d->withoutGlobalScopes()->where('organization_id', $orgId)));
+                    ->whereHas('crmDeal', fn ($d) => $d->withoutGlobalScopes()->where('organization_id', $orgId)))
+                ->orWhere(fn ($sub) => $sub->where('user_id', $userId)
+                    ->whereNull('inbox_id')
+                    ->whereHas('ticket', fn ($t) => $t->withoutGlobalScopes()->where('organization_id', $orgId)));
         })
             ->orderByDesc('created_at')
             ->limit(50)
@@ -35,7 +38,10 @@ class NotificationController extends Controller
         $unreadCount = Notification::where(function ($q) use ($inboxIds, $userId, $orgId) {
             $q->whereIn('inbox_id', $inboxIds)
                 ->orWhere(fn ($sub) => $sub->where('user_id', $userId)
-                    ->whereHas('crmDeal', fn ($d) => $d->withoutGlobalScopes()->where('organization_id', $orgId)));
+                    ->whereHas('crmDeal', fn ($d) => $d->withoutGlobalScopes()->where('organization_id', $orgId)))
+                ->orWhere(fn ($sub) => $sub->where('user_id', $userId)
+                    ->whereNull('inbox_id')
+                    ->whereHas('ticket', fn ($t) => $t->withoutGlobalScopes()->where('organization_id', $orgId)));
         })
             ->where('is_read', false)
             ->count();
@@ -69,7 +75,10 @@ class NotificationController extends Controller
         Notification::where(function ($q) use ($inboxIds, $userId, $orgId) {
             $q->whereIn('inbox_id', $inboxIds)
                 ->orWhere(fn ($sub) => $sub->where('user_id', $userId)
-                    ->whereHas('crmDeal', fn ($d) => $d->withoutGlobalScopes()->where('organization_id', $orgId)));
+                    ->whereHas('crmDeal', fn ($d) => $d->withoutGlobalScopes()->where('organization_id', $orgId)))
+                ->orWhere(fn ($sub) => $sub->where('user_id', $userId)
+                    ->whereNull('inbox_id')
+                    ->whereHas('ticket', fn ($t) => $t->withoutGlobalScopes()->where('organization_id', $orgId)));
         })
             ->where('is_read', false)
             ->update(['is_read' => true]);
@@ -112,7 +121,7 @@ class NotificationController extends Controller
 
     /**
      * Ensure the notification belongs to the current organization.
-     * Scope is verified via inbox FK or crm_deal FK.
+     * Scope is verified via inbox FK, crm_deal FK or ticket FK.
      */
     private function ensureOrganizationScope(Notification $notification): void
     {
@@ -120,7 +129,9 @@ class NotificationController extends Controller
             ? $notification->inbox()->withoutGlobalScopes()->value('organization_id')
             : ($notification->crm_deal_id
                 ? $notification->crmDeal()->withoutGlobalScopes()->value('organization_id')
-                : null);
+                : ($notification->ticket_id
+                    ? $notification->ticket()->withoutGlobalScopes()->value('organization_id')
+                    : null));
 
         if (! $orgId || $orgId !== app('current_organization_id')) {
             throw new ModelNotFoundException;
