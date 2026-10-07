@@ -42,7 +42,7 @@ class UserMentioned implements ShouldBroadcastNow
     }
 
     /**
-     * @return array{ticket_id: string, ticket_number: int|null, subject: string|null, mentioned_by: string, entry_id: string, preview: string}
+     * @return array{ticket_id: string, ticket_number: int|null, subject: string|null, mentioned_by: string, entry_id: string, preview: string, link_path: string}
      */
     public function broadcastWith(): array
     {
@@ -53,6 +53,7 @@ class UserMentioned implements ShouldBroadcastNow
             'mentioned_by' => $this->mentionedBy->name,
             'entry_id' => $this->entry->id,
             'preview' => $this->entry->plainTextPreview(),
+            'link_path' => $this->entry->frontendPath(),
         ];
     }
 }

@@ -27,6 +27,7 @@ class SendMentionNotifications implements ShouldQueue
                 'customer_name' => $event->mentionedBy->name,
                 'subject' => $ticket->subject,
                 'preview' => $event->entry->plainTextPreview(),
+                'link_path' => $event->entry->frontendPath(),
                 'ticket_number' => $ticket->ticket_number,
             ]);
 

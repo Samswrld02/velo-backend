@@ -87,7 +87,8 @@ test('storing a text entry with a mention saves it and notifies the colleague', 
         ->and($inAppNotification->ticket_notepad_entry_id)->toBe($entry->id)
         ->and($inAppNotification->inbox_id)->toBeNull()
         ->and($inAppNotification->customer_name)->toBe('Sam Schrijver')
-        ->and($inAppNotification->preview)->toBe('Kun jij kijken @Jan Jansen?');
+        ->and($inAppNotification->preview)->toBe('Kun jij kijken @Jan Jansen?')
+        ->and($inAppNotification->link_path)->toBe("/tickets/{$this->ticket->id}?tab=timeline&entry={$entry->id}");
 });
 
 test('updating content dispatches the event only for newly mentioned users', function () {
@@ -220,7 +221,8 @@ test('a mention notification is only visible to the mentioned user', function ()
         ->assertJsonPath('data.0.type', 'ticket_mention')
         ->assertJsonPath('data.0.ticket_id', $this->ticket->id)
         ->assertJsonPath('data.0.ticket_notepad_entry_id', TicketNotepadEntry::sole()->id)
-        ->assertJsonPath('data.0.preview', '@Jan Jansen');
+        ->assertJsonPath('data.0.preview', '@Jan Jansen')
+        ->assertJsonPath('data.0.link_path', "/tickets/{$this->ticket->id}?tab=timeline&entry=".TicketNotepadEntry::sole()->id);
 
     $this->actingAs($this->user)
         ->getJson('/api/v1/notifications', $this->headers)
@@ -281,6 +283,7 @@ test('UserMentioned broadcasts on the private channel of the mentioned user', fu
             'mentioned_by' => 'Sam Schrijver',
             'entry_id' => $entry->id,
             'preview' => 'Kun jij dit oppakken @Jan Jansen?',
+            'link_path' => "/tickets/{$this->ticket->id}?tab=timeline&entry={$entry->id}",
         ]);
 });
 test('the mention mail shows a preview of the note and links to it', function () {
@@ -291,7 +294,7 @@ test('the mention mail shows a preview of the note and links to it', function ()
     $mail = (new MentionNotification($this->ticket, $this->user, $entry))->toMail($this->colleague);
 
     expect(implode(' ', $mail->introLines))->toContain('Wil jij de klant terugbellen @Jan Jansen?')
-        ->and($mail->actionUrl)->toBe(config('app.frontend_url')."/tickets/{$this->ticket->id}?tab=notepad&entry={$entry->id}");
+        ->and($mail->actionUrl)->toBe(config('app.frontend_url')."/tickets/{$this->ticket->id}?tab=timeline&entry={$entry->id}");
 });
 
 test('plainTextPreview strips the mention markup and limits the length', function () {
