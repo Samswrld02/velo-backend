@@ -25,6 +25,7 @@ class TicketNotepadController extends Controller
         $this->authorize('view', $ticket);
 
         $entries = $ticket->notepadEntries()
+            ->with('mentionedUsers')
             ->orderBy('order_index')
             ->get();
 
@@ -57,6 +58,7 @@ class TicketNotepadController extends Controller
         $entry = $ticket->notepadEntries()->create($data);
 
         $this->syncMentions($entry, $request->user(), $mentionService);
+        $entry->load('mentionedUsers');
 
         return (new TicketNotepadEntryResource($entry))
             ->response()
@@ -86,6 +88,8 @@ class TicketNotepadController extends Controller
         if (array_key_exists('content', $validated)) {
             $this->syncMentions($entry, $request->user(), $mentionService);
         }
+
+        $entry->load('mentionedUsers');
 
         return new TicketNotepadEntryResource($entry);
     }

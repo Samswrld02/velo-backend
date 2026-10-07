@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Models\UserRole;
 use App\Notifications\NotepadMentionNotification;
 use App\Services\NotepadMentionService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 
@@ -297,4 +298,70 @@ test('plainTextPreview strips the mention markup and limits the length', functio
     $entry = new TicketNotepadEntry(['content' => 'Hoi '.mention($this->colleague).' '.str_repeat('a', 200)]);
 
     expect($entry->plainTextPreview(20))->toBe('Hoi @Jan Jansen aaaa...');
+});
+
+test('notepad index returns mentions with the moment of mentioning', function () {
+    $entry = $this->ticket->notepadEntries()->create([
+        'entry_type' => 'text', 'content' => mention($this->colleague), 'order_index' => 0, 'created_by' => $this->user->id,
+    ]);
+    $this->travelTo(now()->addHour()->startOfSecond());
+    $entry->mentionedUsers()->attach($this->colleague);
+    $mentionedAt = now()->toISOString();
+
+    $this->ticket->notepadEntries()->create([
+        'entry_type' => 'text', 'content' => 'Geen mention', 'order_index' => 1, 'created_by' => $this->user->id,
+    ]);
+
+    $this->actingAs($this->user)
+        ->getJson("/api/v1/tickets/{$this->ticket->id}/notepad", $this->headers)
+        ->assertSuccessful()
+        ->assertJsonPath('0.mentions', [[
+            'user_id' => $this->colleague->id,
+            'name' => 'Jan Jansen',
+            'mentioned_at' => $mentionedAt,
+        ]])
+        ->assertJsonPath('1.mentions', []);
+});
+
+test('notepad index loads mentions without N+1 queries', function () {
+    $createEntries = function (int $count): void {
+        foreach (range(1, $count) as $index) {
+            $entry = $this->ticket->notepadEntries()->create([
+                'entry_type' => 'text', 'content' => mention($this->colleague), 'order_index' => $index, 'created_by' => $this->user->id,
+            ]);
+            $entry->mentionedUsers()->attach($this->colleague);
+        }
+    };
+
+    $countQueries = function (): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->actingAs($this->user)
+            ->getJson("/api/v1/tickets/{$this->ticket->id}/notepad", $this->headers)
+            ->assertSuccessful();
+
+        return count(DB::getQueryLog());
+    };
+
+    $createEntries(1);
+    $queriesForOne = $countQueries();
+
+    $createEntries(4);
+    $queriesForFive = $countQueries();
+
+    expect($queriesForFive)->toBe($queriesForOne);
+});
+
+test('updating an entry returns its mentions', function () {
+    $entry = $this->ticket->notepadEntries()->create([
+        'entry_type' => 'text', 'content' => '', 'order_index' => 0, 'created_by' => $this->user->id,
+    ]);
+
+    $this->actingAs($this->user)
+        ->patchJson("/api/v1/tickets/{$this->ticket->id}/notepad/{$entry->id}", [
+            'content' => mention($this->colleague),
+        ], $this->headers)
+        ->assertSuccessful()
+        ->assertJsonPath('mentions.0.user_id', $this->colleague->id)
+        ->assertJsonPath('mentions.0.name', 'Jan Jansen');
 });

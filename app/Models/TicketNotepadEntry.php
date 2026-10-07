@@ -43,7 +43,9 @@ class TicketNotepadEntry extends Model
      */
     public function mentionedUsers(): BelongsToMany
     {
-        return $this->belongsToMany(User::class, 'ticket_notepad_entry_mentions')->withTimestamps();
+        return $this->belongsToMany(User::class, 'ticket_notepad_entry_mentions')
+            ->withTimestamps()
+            ->orderByPivot('created_at');
     }
 
     /**
