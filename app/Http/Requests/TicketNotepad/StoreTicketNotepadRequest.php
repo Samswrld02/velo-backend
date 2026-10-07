@@ -17,7 +17,7 @@ class StoreTicketNotepadRequest extends FormRequest
     {
         return [
             'entry_type' => ['required', Rule::in(['text', 'code', 'file', 'image'])],
-            'content' => ['required_if:entry_type,text', 'required_if:entry_type,code', 'nullable', 'string'],
+            'content' => ['nullable', 'string'],
             'language' => [
                 'required_if:entry_type,code',
                 'nullable',

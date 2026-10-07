@@ -127,6 +127,17 @@ test('store image upload stores file and returns file_url', function () {
     expect($response->json('file_url'))->not->toBeNull();
 });
 
+test('store empty text or code entry so the user can start typing', function (array $payload) {
+    $this->actingAs($this->user)
+        ->postJson("/api/v1/tickets/{$this->ticket->id}/notepad", $payload, ['X-Organization-Id' => $this->org->id])
+        ->assertCreated()
+        ->assertJsonPath('entry_type', $payload['entry_type'])
+        ->assertJsonPath('content', null);
+})->with([
+    'text' => [['entry_type' => 'text']],
+    'code' => [['entry_type' => 'code', 'language' => 'plaintext']],
+]);
+
 test('store code entry without language returns 422', function () {
     $response = $this->actingAs($this->user)
         ->postJson("/api/v1/tickets/{$this->ticket->id}/notepad", [
