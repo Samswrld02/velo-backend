@@ -26,6 +26,7 @@ class SendNotepadMentionNotifications implements ShouldQueue
                 'type' => 'ticket_mention',
                 'customer_name' => $event->mentionedBy->name,
                 'subject' => $ticket->subject,
+                'preview' => $event->entry->plainTextPreview(),
                 'ticket_number' => $ticket->ticket_number,
             ]);
 

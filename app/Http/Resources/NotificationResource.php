@@ -22,6 +22,7 @@ class NotificationResource extends JsonResource
             'type' => $this->type,
             'customer_name' => $this->customer_name,
             'subject' => $this->subject,
+            'preview' => $this->preview,
             'ticket_number' => $this->ticket_number,
             'is_read' => $this->is_read,
             'created_at' => $this->created_at?->toISOString(),

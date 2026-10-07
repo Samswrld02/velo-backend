@@ -31,6 +31,7 @@ class Notification extends Model
         'type',
         'customer_name',
         'subject',
+        'preview',
         'ticket_number',
         'is_read',
     ];

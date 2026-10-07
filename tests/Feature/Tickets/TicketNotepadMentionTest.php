@@ -85,7 +85,8 @@ test('storing a text entry with a mention saves it and notifies the colleague', 
         ->and($inAppNotification->ticket_id)->toBe($this->ticket->id)
         ->and($inAppNotification->ticket_notepad_entry_id)->toBe($entry->id)
         ->and($inAppNotification->inbox_id)->toBeNull()
-        ->and($inAppNotification->customer_name)->toBe('Sam Schrijver');
+        ->and($inAppNotification->customer_name)->toBe('Sam Schrijver')
+        ->and($inAppNotification->preview)->toBe('Kun jij kijken @Jan Jansen?');
 });
 
 test('updating content dispatches the event only for newly mentioned users', function () {
@@ -217,7 +218,8 @@ test('a mention notification is only visible to the mentioned user', function ()
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.type', 'ticket_mention')
         ->assertJsonPath('data.0.ticket_id', $this->ticket->id)
-        ->assertJsonPath('data.0.ticket_notepad_entry_id', TicketNotepadEntry::sole()->id);
+        ->assertJsonPath('data.0.ticket_notepad_entry_id', TicketNotepadEntry::sole()->id)
+        ->assertJsonPath('data.0.preview', '@Jan Jansen');
 
     $this->actingAs($this->user)
         ->getJson('/api/v1/notifications', $this->headers)
