@@ -282,6 +282,7 @@ test('UserMentioned broadcasts on the private channel of the mentioned user', fu
             'subject' => $this->ticket->subject,
             'mentioned_by' => 'Sam Schrijver',
             'entry_id' => $entry->id,
+            'message_id' => null,
             'preview' => 'Kun jij dit oppakken @Jan Jansen?',
             'link_path' => "/tickets/{$this->ticket->id}?tab=timeline&entry={$entry->id}",
         ]);

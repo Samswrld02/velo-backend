@@ -26,6 +26,7 @@ class Notification extends Model
         'inbox_id',
         'ticket_id',
         'ticket_notepad_entry_id',
+        'ticket_message_id',
         'crm_deal_id',
         'user_id',
         'type',

@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Support\Str;
 
 class TicketMessage extends Model
 {
@@ -84,5 +85,29 @@ class TicketMessage extends Model
         return $this->belongsToMany(User::class, 'ticket_message_mentions')
             ->withTimestamps()
             ->orderByPivot('created_at');
+    }
+
+    /**
+     * Path in the frontend that opens the ticket timeline and highlights this message.
+     */
+    public function frontendPath(): string
+    {
+        return "/tickets/{$this->ticket_id}?tab=timeline&message={$this->id}";
+    }
+
+    public function frontendUrl(): string
+    {
+        return config('app.frontend_url').$this->frontendPath();
+    }
+
+    /**
+     * Readable preview of the HTML body without markup.
+     */
+    public function plainTextPreview(int $limit = 150): string
+    {
+        $withSpaces = preg_replace('/<\/(p|div|li|h[1-6]|blockquote)>|<br\s*\/?>/i', ' ', $this->body ?? '');
+        $text = html_entity_decode(strip_tags((string) $withSpaces), ENT_QUOTES | ENT_HTML5);
+
+        return Str::limit(trim((string) preg_replace('/\s+/', ' ', $text)), $limit);
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Events;
 
 use App\Models\Ticket;
+use App\Models\TicketMessage;
 use App\Models\TicketNotepadEntry;
 use App\Models\User;
 use Illuminate\Broadcasting\Channel;
@@ -23,7 +24,7 @@ class UserMentioned implements ShouldBroadcastNow
         public User $mentionedUser,
         public User $mentionedBy,
         public Ticket $ticket,
-        public TicketNotepadEntry $entry,
+        public TicketNotepadEntry|TicketMessage $source,
     ) {}
 
     /**
@@ -42,7 +43,7 @@ class UserMentioned implements ShouldBroadcastNow
     }
 
     /**
-     * @return array{ticket_id: string, ticket_number: int|null, subject: string|null, mentioned_by: string, entry_id: string, preview: string, link_path: string}
+     * @return array{ticket_id: string, ticket_number: int|null, subject: string|null, mentioned_by: string, entry_id: string|null, message_id: string|null, preview: string, link_path: string}
      */
     public function broadcastWith(): array
     {
@@ -51,9 +52,10 @@ class UserMentioned implements ShouldBroadcastNow
             'ticket_number' => $this->ticket->ticket_number,
             'subject' => $this->ticket->subject,
             'mentioned_by' => $this->mentionedBy->name,
-            'entry_id' => $this->entry->id,
-            'preview' => $this->entry->plainTextPreview(),
-            'link_path' => $this->entry->frontendPath(),
+            'entry_id' => $this->source instanceof TicketNotepadEntry ? $this->source->id : null,
+            'message_id' => $this->source instanceof TicketMessage ? $this->source->id : null,
+            'preview' => $this->source->plainTextPreview(),
+            'link_path' => $this->source->frontendPath(),
         ];
     }
 }

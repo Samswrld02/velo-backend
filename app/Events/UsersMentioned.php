@@ -2,6 +2,7 @@
 
 namespace App\Events;
 
+use App\Models\TicketMessage;
 use App\Models\TicketNotepadEntry;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
@@ -15,10 +16,11 @@ class UsersMentioned
     /**
      * Create a new event instance.
      *
+     * @param  TicketNotepadEntry|TicketMessage  $source  The notepad note or internal note the users were mentioned in.
      * @param  Collection<int, User>  $mentionedUsers
      */
     public function __construct(
-        public TicketNotepadEntry $entry,
+        public TicketNotepadEntry|TicketMessage $source,
         public User $mentionedBy,
         public Collection $mentionedUsers,
     ) {}
