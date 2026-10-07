@@ -10,6 +10,7 @@ use App\Models\Notification as AppNotification;
 use App\Models\Organization;
 use App\Models\OrganizationUser;
 use App\Models\Ticket;
+use App\Models\TicketAssignee;
 use App\Models\TicketNotepadEntry;
 use App\Models\User;
 use App\Models\UserRole;
@@ -368,4 +369,43 @@ test('updating an entry returns its mentions', function () {
         ->assertSuccessful()
         ->assertJsonPath('mentions.0.user_id', $this->colleague->id)
         ->assertJsonPath('mentions.0.name', 'Jan Jansen');
+});
+
+test('mentionable users endpoint returns only colleagues who can see the ticket', function () {
+    $assignedOutsider = User::factory()->create(['name' => 'Anna Toegewezen']);
+    OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $assignedOutsider->id]);
+    TicketAssignee::create(['ticket_id' => $this->ticket->id, 'user_id' => $assignedOutsider->id]);
+
+    $admin = User::factory()->create(['name' => 'Bea Beheer']);
+    UserRole::create(['user_id' => $admin->id, 'role' => AppRole::Admin]);
+    OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $admin->id]);
+
+    $noAccess = User::factory()->create(['name' => 'Geen Toegang']);
+    OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $noAccess->id]);
+
+    $inactive = User::factory()->create(['name' => 'Inactief', 'active' => false]);
+    OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $inactive->id]);
+    InboxUser::create(['inbox_id' => $this->inbox->id, 'user_id' => $inactive->id]);
+
+    $otherOrg = User::factory()->create(['name' => 'Andere Org']);
+    InboxUser::create(['inbox_id' => $this->inbox->id, 'user_id' => $otherOrg->id]);
+
+    $this->actingAs($this->user)
+        ->getJson("/api/v1/tickets/{$this->ticket->id}/mentionable-users", $this->headers)
+        ->assertSuccessful()
+        ->assertExactJson([
+            ['id' => $assignedOutsider->id, 'name' => 'Anna Toegewezen', 'email' => $assignedOutsider->email],
+            ['id' => $admin->id, 'name' => 'Bea Beheer', 'email' => $admin->email],
+            ['id' => $this->colleague->id, 'name' => 'Jan Jansen', 'email' => $this->colleague->email],
+        ]);
+});
+
+test('mentionable users endpoint is forbidden without access to the ticket', function () {
+    $outsider = User::factory()->create();
+    UserRole::create(['user_id' => $outsider->id, 'role' => AppRole::User]);
+    OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $outsider->id]);
+
+    $this->actingAs($outsider)
+        ->getJson("/api/v1/tickets/{$this->ticket->id}/mentionable-users", $this->headers)
+        ->assertForbidden();
 });

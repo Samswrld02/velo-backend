@@ -124,11 +124,26 @@ class MentionService
             return new Collection;
         }
 
+        return $this->usersWhoCanBeMentioned($ticket, $author, $userIds);
+    }
+
+    /**
+     * Colleagues the author may mention on this ticket: active, in the same organization,
+     * allowed to view the ticket and not the author. Used for the dropdown and when saving,
+     * so both always follow the same rules.
+     *
+     * @param  list<string>|null  $onlyUserIds
+     * @return Collection<int, User>
+     */
+    public function usersWhoCanBeMentioned(Ticket $ticket, User $author, ?array $onlyUserIds = null): Collection
+    {
         return User::query()
-            ->whereKey($userIds)
+            ->when($onlyUserIds !== null, fn ($query) => $query->whereKey($onlyUserIds))
             ->whereKeyNot($author->getKey())
             ->where('active', true)
             ->whereHas('organizations', fn ($query) => $query->whereKey($ticket->organization_id))
+            ->with('roles')
+            ->orderBy('name')
             ->get()
             ->filter(fn (User $user): bool => $user->can('view', $ticket))
             ->values();
