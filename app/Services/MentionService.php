@@ -13,7 +13,7 @@ use DOMXPath;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
-class NotepadMentionService
+class MentionService
 {
     /**
      * Matches the stored mention format "@[Name](user-uuid)" and captures the uuid.

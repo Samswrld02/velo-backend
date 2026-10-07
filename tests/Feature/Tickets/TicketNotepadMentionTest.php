@@ -1,8 +1,8 @@
 <?php
 
 use App\Enums\AppRole;
-use App\Events\UserMentionedInNotepad;
-use App\Events\UsersMentionedInNotepad;
+use App\Events\UserMentioned;
+use App\Events\UsersMentioned;
 use App\Models\Contact;
 use App\Models\Inbox;
 use App\Models\InboxUser;
@@ -13,8 +13,8 @@ use App\Models\Ticket;
 use App\Models\TicketNotepadEntry;
 use App\Models\User;
 use App\Models\UserRole;
-use App\Notifications\NotepadMentionNotification;
-use App\Services\NotepadMentionService;
+use App\Notifications\MentionNotification;
+use App\Services\MentionService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
@@ -51,7 +51,7 @@ function mention(User $user): string
 }
 
 test('extractMentionedUserIds returns unique ids from the stored format', function () {
-    $service = new NotepadMentionService;
+    $service = new MentionService;
     $id = fake()->uuid();
 
     expect($service->extractMentionedUserIds("hoi @[Jan]({$id}) en @[Jan]({$id})"))->toBe([$id])
@@ -75,8 +75,8 @@ test('storing a text entry with a mention saves it and notifies the colleague', 
 
     Notification::assertSentTo(
         $this->colleague,
-        NotepadMentionNotification::class,
-        fn (NotepadMentionNotification $notification) => $notification->mentionedBy->is($this->user)
+        MentionNotification::class,
+        fn (MentionNotification $notification) => $notification->mentionedBy->is($this->user)
             && $notification->ticket->is($this->ticket),
     );
 
@@ -99,7 +99,7 @@ test('updating content dispatches the event only for newly mentioned users', fun
     OrganizationUser::create(['organization_id' => $this->org->id, 'user_id' => $piet->id]);
     InboxUser::create(['inbox_id' => $this->inbox->id, 'user_id' => $piet->id]);
 
-    Event::fake([UsersMentionedInNotepad::class]);
+    Event::fake([UsersMentioned::class]);
 
     $this->actingAs($this->user)
         ->patchJson("/api/v1/tickets/{$this->ticket->id}/notepad/{$entry->id}", [
@@ -113,10 +113,10 @@ test('updating content dispatches the event only for newly mentioned users', fun
         ], $this->headers)
         ->assertSuccessful();
 
-    Event::assertDispatchedTimes(UsersMentionedInNotepad::class, 2);
+    Event::assertDispatchedTimes(UsersMentioned::class, 2);
     Event::assertDispatched(
-        UsersMentionedInNotepad::class,
-        fn (UsersMentionedInNotepad $event) => $event->mentionedUsers->modelKeys() === [$piet->id],
+        UsersMentioned::class,
+        fn (UsersMentioned $event) => $event->mentionedUsers->modelKeys() === [$piet->id],
     );
 });
 
@@ -135,7 +135,7 @@ test('re-saving the same mention does not notify again', function () {
             ->assertSuccessful();
     }
 
-    Notification::assertSentToTimes($this->colleague, NotepadMentionNotification::class, 1);
+    Notification::assertSentToTimes($this->colleague, MentionNotification::class, 1);
 });
 
 test('removing a mention from the content detaches it', function () {
@@ -246,7 +246,7 @@ test('the mentioned user can mark the mention notification as read', function ()
 });
 
 test('a newly mentioned user receives a realtime broadcast', function () {
-    Event::fake([UserMentionedInNotepad::class]);
+    Event::fake([UserMentioned::class]);
 
     $this->actingAs($this->user)
         ->postJson("/api/v1/tickets/{$this->ticket->id}/notepad", [
@@ -255,21 +255,21 @@ test('a newly mentioned user receives a realtime broadcast', function () {
         ], $this->headers)
         ->assertCreated();
 
-    Event::assertDispatchedTimes(UserMentionedInNotepad::class, 1);
+    Event::assertDispatchedTimes(UserMentioned::class, 1);
     Event::assertDispatched(
-        UserMentionedInNotepad::class,
-        fn (UserMentionedInNotepad $event) => $event->mentionedUser->is($this->colleague)
+        UserMentioned::class,
+        fn (UserMentioned $event) => $event->mentionedUser->is($this->colleague)
             && $event->mentionedBy->is($this->user)
             && $event->ticket->is($this->ticket),
     );
 });
 
-test('UserMentionedInNotepad broadcasts on the private channel of the mentioned user', function () {
+test('UserMentioned broadcasts on the private channel of the mentioned user', function () {
     $entry = $this->ticket->notepadEntries()->create([
         'entry_type' => 'text', 'content' => 'Kun jij dit oppakken '.mention($this->colleague).'?', 'order_index' => 0, 'created_by' => $this->user->id,
     ]);
 
-    $event = new UserMentionedInNotepad($this->colleague, $this->user, $this->ticket, $entry);
+    $event = new UserMentioned($this->colleague, $this->user, $this->ticket, $entry);
 
     expect($event->broadcastOn())->toHaveCount(1)
         ->and($event->broadcastOn()[0]->name)->toBe("private-user.{$this->colleague->id}")
@@ -288,7 +288,7 @@ test('the mention mail shows a preview of the note and links to it', function ()
         'entry_type' => 'text', 'content' => 'Wil jij de klant terugbellen '.mention($this->colleague).'?', 'order_index' => 0, 'created_by' => $this->user->id,
     ]);
 
-    $mail = (new NotepadMentionNotification($this->ticket, $this->user, $entry))->toMail($this->colleague);
+    $mail = (new MentionNotification($this->ticket, $this->user, $entry))->toMail($this->colleague);
 
     expect(implode(' ', $mail->introLines))->toContain('Wil jij de klant terugbellen @Jan Jansen?')
         ->and($mail->actionUrl)->toBe(config('app.frontend_url')."/tickets/{$this->ticket->id}?tab=notepad&entry={$entry->id}");

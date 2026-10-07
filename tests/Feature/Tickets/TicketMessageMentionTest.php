@@ -12,7 +12,7 @@ use App\Models\Ticket;
 use App\Models\TicketMessage;
 use App\Models\User;
 use App\Models\UserRole;
-use App\Services\NotepadMentionService;
+use App\Services\MentionService;
 
 beforeEach(function () {
     $this->user = User::factory()->create(['name' => 'Sam Schrijver']);
@@ -38,7 +38,7 @@ beforeEach(function () {
     InboxUser::create(['inbox_id' => $this->inbox->id, 'user_id' => $this->colleague->id]);
 
     $this->headers = ['X-Organization-Id' => $this->org->id];
-    $this->service = app(NotepadMentionService::class);
+    $this->service = app(MentionService::class);
 });
 
 function htmlMention(User $user): string

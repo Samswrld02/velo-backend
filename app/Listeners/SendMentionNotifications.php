@@ -2,19 +2,19 @@
 
 namespace App\Listeners;
 
-use App\Events\UserMentionedInNotepad;
-use App\Events\UsersMentionedInNotepad;
+use App\Events\UserMentioned;
+use App\Events\UsersMentioned;
 use App\Models\Notification;
 use App\Models\Ticket;
-use App\Notifications\NotepadMentionNotification;
+use App\Notifications\MentionNotification;
 use Illuminate\Contracts\Queue\ShouldQueue;
 
-class SendNotepadMentionNotifications implements ShouldQueue
+class SendMentionNotifications implements ShouldQueue
 {
     /**
      * Create an in-app notification, send a mail and broadcast a realtime toast to every newly mentioned user.
      */
-    public function handle(UsersMentionedInNotepad $event): void
+    public function handle(UsersMentioned $event): void
     {
         $ticket = Ticket::withoutGlobalScopes()->findOrFail($event->entry->ticket_id);
 
@@ -30,9 +30,9 @@ class SendNotepadMentionNotifications implements ShouldQueue
                 'ticket_number' => $ticket->ticket_number,
             ]);
 
-            $user->notify(new NotepadMentionNotification($ticket, $event->mentionedBy, $event->entry));
+            $user->notify(new MentionNotification($ticket, $event->mentionedBy, $event->entry));
 
-            UserMentionedInNotepad::dispatch($user, $event->mentionedBy, $ticket, $event->entry);
+            UserMentioned::dispatch($user, $event->mentionedBy, $ticket, $event->entry);
         }
     }
 }
