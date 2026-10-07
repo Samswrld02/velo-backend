@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\AppRole;
+use App\Events\UserMentionedInNotepad;
 use App\Events\UsersMentionedInNotepad;
 use App\Models\Contact;
 use App\Models\Inbox;
@@ -237,4 +238,37 @@ test('the mentioned user can mark the mention notification as read', function ()
         ->assertSuccessful();
 
     expect($notification->fresh()->is_read)->toBeTrue();
+});
+
+test('a newly mentioned user receives a realtime broadcast', function () {
+    Event::fake([UserMentionedInNotepad::class]);
+
+    $this->actingAs($this->user)
+        ->postJson("/api/v1/tickets/{$this->ticket->id}/notepad", [
+            'entry_type' => 'text',
+            'content' => 'Kijk even '.mention($this->colleague),
+        ], $this->headers)
+        ->assertCreated();
+
+    Event::assertDispatchedTimes(UserMentionedInNotepad::class, 1);
+    Event::assertDispatched(
+        UserMentionedInNotepad::class,
+        fn (UserMentionedInNotepad $event) => $event->mentionedUser->is($this->colleague)
+            && $event->mentionedBy->is($this->user)
+            && $event->ticket->is($this->ticket),
+    );
+});
+
+test('UserMentionedInNotepad broadcasts on the private channel of the mentioned user', function () {
+    $event = new UserMentionedInNotepad($this->colleague, $this->user, $this->ticket);
+
+    expect($event->broadcastOn())->toHaveCount(1)
+        ->and($event->broadcastOn()[0]->name)->toBe("private-user.{$this->colleague->id}")
+        ->and($event->broadcastAs())->toBe('MentionedInNote')
+        ->and($event->broadcastWith())->toBe([
+            'ticket_id' => $this->ticket->id,
+            'ticket_number' => $this->ticket->ticket_number,
+            'subject' => $this->ticket->subject,
+            'mentioned_by' => 'Sam Schrijver',
+        ]);
 });
