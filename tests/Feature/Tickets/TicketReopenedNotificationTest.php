@@ -119,7 +119,10 @@ test('TicketOpened broadcasts on the private channel of every assignee', functio
     $firstAssignee = User::factory()->create();
     $secondAssignee = User::factory()->create();
 
-    $event = new TicketOpened(collect([$firstAssignee, $secondAssignee]), $this->user, $ticket);
+    TicketAssignee::create(['ticket_id' => $ticket->id, 'user_id' => $firstAssignee->id]);
+    TicketAssignee::create(['ticket_id' => $ticket->id, 'user_id' => $secondAssignee->id]);
+
+    $event = new TicketOpened($ticket, $this->user);
 
     $channelNames = collect($event->broadcastOn())->pluck('name')->all();
 
