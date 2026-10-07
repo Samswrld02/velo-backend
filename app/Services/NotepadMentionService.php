@@ -2,10 +2,16 @@
 
 namespace App\Services;
 
+use App\Enums\MessageVisibility;
 use App\Models\Ticket;
+use App\Models\TicketMessage;
 use App\Models\TicketNotepadEntry;
 use App\Models\User;
+use DOMDocument;
+use DOMElement;
+use DOMXPath;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class NotepadMentionService
 {
@@ -40,15 +46,70 @@ class NotepadMentionService
      */
     public function syncMentions(TicketNotepadEntry $entry, User $author): Collection
     {
-        $mentionableUserIds = $entry->entry_type === 'text'
-            ? $this->mentionableUsers(
-                $entry->ticket()->withoutGlobalScopes()->firstOrFail(),
-                $this->extractMentionedUserIds($entry->content),
-                $author,
-            )->modelKeys()
+        $userIds = $entry->entry_type === 'text'
+            ? $this->extractMentionedUserIds($entry->content)
             : [];
 
-        $changes = $entry->mentionedUsers()->sync($mentionableUserIds);
+        return $this->syncMentionedUsers(
+            $entry->mentionedUsers(),
+            $entry->ticket()->withoutGlobalScopes()->firstOrFail(),
+            $userIds,
+            $author,
+        );
+    }
+
+    /**
+     * Extract the unique user ids of mention spans in rich text HTML:
+     * <span data-type="mention" data-id="{user id}">.
+     *
+     * @return list<string>
+     */
+    public function extractMentionedUserIdsFromHtml(?string $html): array
+    {
+        if ($html === null || ! str_contains($html, 'data-type="mention"')) {
+            return [];
+        }
+
+        $document = new DOMDocument;
+        @$document->loadHTML('<?xml encoding="utf-8"?>'.$html, LIBXML_NOERROR | LIBXML_NOWARNING);
+
+        $userIds = [];
+        foreach ((new DOMXPath($document))->query('//span[@data-type="mention"][@data-id]') as $span) {
+            if ($span instanceof DOMElement) {
+                $userIds[] = $span->getAttribute('data-id');
+            }
+        }
+
+        return array_values(array_unique($userIds));
+    }
+
+    /**
+     * Sync the mentions of an internal note in the thread. Public replies to the customer never mention colleagues.
+     *
+     * @return Collection<int, User>
+     */
+    public function syncMessageMentions(TicketMessage $message, User $author): Collection
+    {
+        $userIds = $message->visibility === MessageVisibility::Internal
+            ? $this->extractMentionedUserIdsFromHtml($message->body)
+            : [];
+
+        return $this->syncMentionedUsers(
+            $message->mentionedUsers(),
+            $message->ticket()->withoutGlobalScopes()->firstOrFail(),
+            $userIds,
+            $author,
+        );
+    }
+
+    /**
+     * @param  BelongsToMany<User, \Illuminate\Database\Eloquent\Model>  $relation
+     * @param  list<string>  $userIds
+     * @return Collection<int, User>
+     */
+    private function syncMentionedUsers(BelongsToMany $relation, Ticket $ticket, array $userIds, User $author): Collection
+    {
+        $changes = $relation->sync($this->mentionableUsers($ticket, $userIds, $author)->modelKeys());
 
         return User::query()->whereKey($changes['attached'])->get();
     }

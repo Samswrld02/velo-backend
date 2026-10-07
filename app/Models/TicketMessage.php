@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class TicketMessage extends Model
 {
@@ -71,5 +72,17 @@ class TicketMessage extends Model
     public function authorContact(): BelongsTo
     {
         return $this->belongsTo(Contact::class, 'author_id');
+    }
+
+    /**
+     * Users mentioned with "@" in this internal note.
+     *
+     * @return BelongsToMany<User, $this>
+     */
+    public function mentionedUsers(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'ticket_message_mentions')
+            ->withTimestamps()
+            ->orderByPivot('created_at');
     }
 }
