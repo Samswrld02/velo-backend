@@ -10,7 +10,6 @@ use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Collection;
 
 class TicketOpened implements ShouldBroadcast
 {
@@ -20,9 +19,8 @@ class TicketOpened implements ShouldBroadcast
      * Create a new event instance.
      */
     public function __construct(
-        public Collection $users,
-        public User $userInitiator,
         public readonly Ticket $ticket,
+        public ?User $userInitiator,
     ) {}
 
     /**
@@ -32,7 +30,7 @@ class TicketOpened implements ShouldBroadcast
      */
     public function broadcastOn(): array
     {
-        return $this->users->map(function ($user) {
+        return $this->ticket->assignees->map(function ($user) {
             return new PrivateChannel('user.'.$user->id);
         })->all();
 

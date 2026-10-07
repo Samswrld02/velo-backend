@@ -20,7 +20,7 @@ class SendTicketReopenedNotification
      */
     public function handle(TicketOpened $event): void
     {
-        $event->users->map(fn ($user) => $user->notify(new TicketReopenedNotficication($event->userInitiator, $event->ticket)
+        $event->ticket->assignees->map(fn ($user) => $user->notify(new TicketReopenedNotficication($event->userInitiator, $event->ticket)
         ));
     }
 }

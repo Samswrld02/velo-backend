@@ -7,7 +7,6 @@ use App\Enums\TicketChannel;
 use App\Enums\TicketPriority;
 use App\Enums\TicketStatus;
 use App\Enums\TicketType;
-use App\Events\TicketOpened;
 use App\Events\TicketUpdated;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Ticket\StoreTicketRequest;
@@ -162,19 +161,6 @@ class TicketController extends Controller
         if (isset($validated['status'])) {
             $newStatus = TicketStatus::from($validated['status']);
             $validated = array_merge($validated, $this->statusTimestamps($newStatus, $ticket));
-
-            // check if ticket was openend again
-            if ($this->isOpened($ticket->status, $newStatus)) {
-                // get all users assigned to ticket
-                $users = TicketAssignee::Where('ticket_id', $ticket->id)
-                    ->with('user')
-                    ->get()
-                    ->pluck('user');
-
-                if ($users->isNotEmpty()) {
-                    TicketOpened::dispatch($users, $user, $ticket);
-                }
-            }
         }
 
         $classifiableFields = ['priority', 'type', 'category', 'tags'];
