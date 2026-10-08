@@ -11,6 +11,7 @@ use DOMDocument;
 use DOMElement;
 use DOMXPath;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class MentionService
@@ -103,7 +104,7 @@ class MentionService
     }
 
     /**
-     * @param  BelongsToMany<User, \Illuminate\Database\Eloquent\Model>  $relation
+     * @param  BelongsToMany<User, Model>  $relation
      * @param  list<string>  $userIds
      * @return Collection<int, User>
      */
