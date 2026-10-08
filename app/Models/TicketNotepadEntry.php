@@ -43,15 +43,22 @@ class TicketNotepadEntry extends Model
      */
     public function mentionedUsers(): BelongsToMany
     {
-        return $this->belongsToMany(User::class, 'ticket_notepad_entry_mentions')->withTimestamps();
+        return $this->belongsToMany(User::class, 'ticket_notepad_entry_mentions')
+            ->withTimestamps()
+            ->orderByPivot('created_at');
     }
 
     /**
-     * Deep link to this entry in the frontend: opens the notepad tab and highlights the entry.
+     * Path in the frontend that opens the ticket timeline and highlights this entry.
      */
+    public function frontendPath(): string
+    {
+        return "/tickets/{$this->ticket_id}?tab=timeline&entry={$this->id}";
+    }
+
     public function frontendUrl(): string
     {
-        return config('app.frontend_url')."/tickets/{$this->ticket_id}?tab=notepad&entry={$this->id}";
+        return config('app.frontend_url').$this->frontendPath();
     }
 
     /**

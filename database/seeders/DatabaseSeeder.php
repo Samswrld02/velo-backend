@@ -17,11 +17,10 @@ class DatabaseSeeder extends Seeder
     {
         // User::factory(10)->create();
 
-        User::factory()->create([
+        $user = User::factory()->create([
             'name' => 'Test User',
             'email' => '123@gmail.com',
             'password' => '123456',
         ]);
-
     }
 }

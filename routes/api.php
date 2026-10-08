@@ -26,10 +26,12 @@ use App\Http\Controllers\Api\V1\PostmarkInboundController;
 use App\Http\Controllers\Api\V1\ProfileController;
 use App\Http\Controllers\Api\V1\SavedViewController;
 use App\Http\Controllers\Api\V1\SlaPolicyController;
+use App\Http\Controllers\Api\V1\TicketActivityController;
 use App\Http\Controllers\Api\V1\TicketAssigneeController;
 use App\Http\Controllers\Api\V1\TicketBulkController;
 use App\Http\Controllers\Api\V1\TicketController;
 use App\Http\Controllers\Api\V1\TicketEditorSnapshotController;
+use App\Http\Controllers\Api\V1\TicketMentionableUserController;
 use App\Http\Controllers\Api\V1\TicketMessageController;
 use App\Http\Controllers\Api\V1\TicketNotepadController;
 use App\Http\Controllers\Api\V1\TicketSuggestionController;
@@ -109,6 +111,10 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
                 ->name('tickets.suggest-replies');
 
             // Ticket Assignees (BE-11)
+            // Ticket activity (timeline)
+            Route::get('tickets/{ticket}/activity', [TicketActivityController::class, 'index'])->name('tickets.activity.index');
+            Route::get('tickets/{ticket}/mentionable-users', TicketMentionableUserController::class)->name('tickets.mentionable-users');
+
             Route::get('tickets/{ticket}/assignees', [TicketAssigneeController::class, 'index'])->name('tickets.assignees.index');
             Route::post('tickets/{ticket}/assignees', [TicketAssigneeController::class, 'store'])->name('tickets.assignees.store');
             Route::delete('tickets/{ticket}/assignees/{assignee}', [TicketAssigneeController::class, 'destroy'])->name('tickets.assignees.destroy');

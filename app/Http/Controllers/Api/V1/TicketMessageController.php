@@ -6,6 +6,7 @@ use App\Enums\MessageAuthorType;
 use App\Enums\MessageVisibility;
 use App\Events\MessageCreated;
 use App\Events\TicketUpdated;
+use App\Events\UsersMentioned;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\TicketMessage\ReplyMessageRequest;
 use App\Http\Requests\TicketMessage\StoreMessageRequest;
@@ -14,6 +15,7 @@ use App\Jobs\SendTicketReplyJob;
 use App\Models\ActivityLog;
 use App\Models\Ticket;
 use App\Services\HtmlSanitizerService;
+use App\Services\MentionService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 
@@ -36,7 +38,7 @@ class TicketMessageController extends Controller
         return TicketMessageResource::collection($messages)->response();
     }
 
-    public function store(StoreMessageRequest $request, Ticket $ticket): JsonResponse
+    public function store(StoreMessageRequest $request, Ticket $ticket, MentionService $mentionService): JsonResponse
     {
         $this->ensureOrganizationScope($ticket);
         $this->authorize('update', $ticket);
@@ -69,6 +71,12 @@ class TicketMessageController extends Controller
         }
 
         MessageCreated::dispatch($message->id, $ticket->id, $ticket->organization_id);
+
+        $newlyMentionedUsers = $mentionService->syncMessageMentions($message, $user);
+
+        if ($newlyMentionedUsers->isNotEmpty()) {
+            UsersMentioned::dispatch($message, $user, $newlyMentionedUsers);
+        }
 
         $message->load('authorUser');
 
