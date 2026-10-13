@@ -40,10 +40,13 @@ use App\Services\HtmlSanitizerService;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
+use SocialiteProviders\Discord\DiscordExtendSocialite;
+use SocialiteProviders\Manager\SocialiteWasCalled;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -112,5 +115,11 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(InboxAutomationRule::class, AutomationRulePolicy::class);
         Gate::policy(SavedView::class, SavedViewPolicy::class);
         Gate::policy(SlaPolicy::class, SlaPolicyPolicy::class);
+
+        // Register the community Discord provider for Socialite
+        Event::listen(
+            SocialiteWasCalled::class,
+            [DiscordExtendSocialite::class, 'handle']
+        );
     }
 }
