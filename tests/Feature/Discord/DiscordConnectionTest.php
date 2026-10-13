@@ -16,12 +16,45 @@ beforeEach(function () {
     $this->user = User::factory()->create();
 });
 
+/**
+ * Request the discord redirect with the real provider and return the authorize URL query.
+ *
+ * @return array<string, string>
+ */
+function discordAuthorizeQuery(): array
+{
+    config([
+        'services.discord.client_id' => 'test-client-id',
+        'services.discord.client_secret' => 'test-client-secret',
+        'services.discord.redirect' => 'http://backend.test/auth/discord/callback',
+    ]);
+
+    $location = test()->actingAs(test()->user)
+        ->get(route('auth.discord.redirect'))
+        ->assertRedirect()
+        ->headers->get('Location');
+
+    expect($location)->toStartWith('https://discord.com/api/oauth2/authorize');
+
+    parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
+
+    return $query;
+}
+
 test('an authenticated user is redirected to discord', function () {
     Socialite::fake('discord');
 
     $this->actingAs($this->user)
         ->get(route('auth.discord.redirect'))
         ->assertRedirect('https://socialite.fake/discord/authorize');
+});
+
+test('the discord redirect always asks the user for consent', function () {
+    expect(discordAuthorizeQuery())->not->toHaveKey('prompt');
+});
+
+test('the discord redirect only requests the identify scope', function () {
+    expect(discordAuthorizeQuery()['scope'])->toBe('identify');
 });
 
 test('a guest cannot start the discord connection', function () {

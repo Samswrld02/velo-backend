@@ -9,14 +9,18 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\InvalidStateException;
+use SocialiteProviders\Discord\Provider as DiscordProvider;
 use Symfony\Component\HttpFoundation\RedirectResponse as SymfonyRedirectResponse;
 
 class DiscordConnectionController extends Controller
 {
     public function redirect(): SymfonyRedirectResponse
     {
-        return Socialite::driver('discord')
-            ->setScopes(['identify'])
+        /** @var DiscordProvider $driver */
+        $driver = Socialite::driver('discord');
+
+        return $driver->setScopes(['identify'])
+            ->withConsent()
             ->redirect();
     }
 
