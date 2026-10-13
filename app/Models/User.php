@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Enums\SocialProvider;
 use App\Traits\HasRoles;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -82,5 +85,15 @@ class User extends Authenticatable
     public function inboxes(): BelongsToMany
     {
         return $this->belongsToMany(Inbox::class, 'inbox_users');
+    }
+
+    public function providers(): HasMany
+    {
+        return $this->hasMany(UserProvider::class);
+    }
+
+    public function discordAccount(): HasOne
+    {
+        return $this->hasOne(UserProvider::class)->where('provider', SocialProvider::Discord);
     }
 }
