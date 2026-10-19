@@ -1,8 +1,9 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Discord;
 
 use App\Enums\SocialProvider;
+use App\Http\Controllers\Controller;
 use App\Models\UserProvider;
 use GuzzleHttp\Exception\ClientException;
 use Illuminate\Http\RedirectResponse;
