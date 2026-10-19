@@ -82,4 +82,9 @@ class Organization extends Model
     {
         return $this->hasMany(CrmPipeline::class);
     }
+
+    public function discordGuilds(): HasMany
+    {
+        return $this->hasMany(DiscordGuild::class);
+    }
 }
