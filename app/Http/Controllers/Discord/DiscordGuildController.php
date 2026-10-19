@@ -6,16 +6,28 @@ use App\Enums\ErrorCode;
 use App\Enums\SocialProvider;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Discord\LinkDiscordGuildRequest;
+use App\Http\Resources\DiscordGuildResource;
 use App\Models\DiscordGuild;
 use App\Models\UserProvider;
 use Illuminate\Http\JsonResponse;
 
 /**
- * Called by the Velo Discord bot. The bot shows `message` to the user as-is,
+ * store() is called by the Velo Discord bot. The bot shows `message` to the user as-is,
  * so every response (also errors) carries a Dutch message.
  */
 class DiscordGuildController extends Controller
 {
+    // For the frontend: the servers linked to the current organization
+    public function index(): JsonResponse
+    {
+        $guilds = DiscordGuild::query()
+            ->where('organization_id', app('current_organization_id'))
+            ->orderBy('name')
+            ->get();
+
+        return DiscordGuildResource::collection($guilds)->response();
+    }
+
     public function store(LinkDiscordGuildRequest $request): JsonResponse
     {
         $provider = UserProvider::query()

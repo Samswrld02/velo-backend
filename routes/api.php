@@ -183,6 +183,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::apiResource('automation-rules/{rule}/actions', AutomationActionController::class)->except(['show']);
             // Discord (BE-24)
             Route::patch('inboxes/{inbox}/discord', [DiscordHookController::class, 'update'])->name('inboxes.discord');
+            Route::get('discord/guilds', [DiscordGuildController::class, 'index'])->name('discord.guilds.index');
             // Trello (BE-25)
             Route::get('trello/oauth-url', [TrelloController::class, 'oauthUrl'])->name('trello.oauth-url');
             Route::get('trello/boards', [TrelloController::class, 'boards'])->name('trello.boards');
