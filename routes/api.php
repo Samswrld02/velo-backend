@@ -39,6 +39,7 @@ use App\Http\Controllers\Api\V1\TicketTagController;
 use App\Http\Controllers\Api\V1\TrelloCommandController;
 use App\Http\Controllers\Api\V1\TrelloController;
 use App\Http\Controllers\Api\V1\UserRoleController;
+use App\Http\Controllers\Discord\DiscordConnectionController;
 use App\Http\Middleware\VerifyPostmarkWebhookSignature;
 use Illuminate\Support\Facades\Route;
 
@@ -64,6 +65,9 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('/me', [AuthController::class, 'me'])->name('auth.me');
         Route::post('/logout', [AuthController::class, 'logout'])->name('auth.logout');
+
+        // Discord account link of the logged-in user — outside org middleware, it's per user
+        Route::get('/discord/status', [DiscordConnectionController::class, 'status'])->name('discord.status');
 
         // Organizations — outside org middleware (no X-Organization-Id needed)
         Route::get('/organizations', [OrganizationController::class, 'index'])->name('organizations.index');

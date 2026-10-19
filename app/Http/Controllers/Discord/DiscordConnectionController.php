@@ -6,6 +6,7 @@ use App\Enums\SocialProvider;
 use App\Http\Controllers\Controller;
 use App\Models\UserProvider;
 use GuzzleHttp\Exception\ClientException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Laravel\Socialite\Facades\Socialite;
@@ -53,6 +54,17 @@ class DiscordConnectionController extends Controller
         );
 
         return $this->redirectToFrontend('connected');
+    }
+
+    // Always 200: "not linked" is a normal answer, not an error
+    public function status(Request $request): JsonResponse
+    {
+        $discordAccount = $request->user()->discordAccount;
+
+        return response()->json([
+            'connected' => $discordAccount !== null,
+            'nickname' => $discordAccount?->nickname,
+        ]);
     }
 
     private function redirectToFrontend(string $status): RedirectResponse
