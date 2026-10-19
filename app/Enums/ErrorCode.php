@@ -26,6 +26,10 @@ enum ErrorCode: string
     case WebhookSignatureMissing = 'WEBHOOK_SIGNATURE_MISSING';
     case WebhookSignatureInvalid = 'WEBHOOK_SIGNATURE_INVALID';
 
+    // Discord bot
+    case BotTokenMissing = 'BOT_TOKEN_MISSING';
+    case BotTokenInvalid = 'BOT_TOKEN_INVALID';
+
     // Business Logic
     case AssigneeAlreadyExists = 'ASSIGNEE_ALREADY_EXISTS';
     case TagAlreadyExists = 'TAG_ALREADY_EXISTS';

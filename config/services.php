@@ -41,6 +41,8 @@ return [
         'client_id' => env('DISCORD_CLIENT_ID'),
         'client_secret' => env('DISCORD_CLIENT_SECRET'),
         'redirect' => env('DISCORD_REDIRECT_URL'),
+        // Shared secret the Velo Discord bot sends in X-Velo-Bot-Token
+        'bot_api_token' => env('DISCORD_BOT_API_TOKEN'),
     ],
 
 ];
