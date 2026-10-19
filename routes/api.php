@@ -40,6 +40,8 @@ use App\Http\Controllers\Api\V1\TrelloCommandController;
 use App\Http\Controllers\Api\V1\TrelloController;
 use App\Http\Controllers\Api\V1\UserRoleController;
 use App\Http\Controllers\Discord\DiscordConnectionController;
+use App\Http\Controllers\Discord\DiscordGuildController;
+use App\Http\Middleware\VerifyDiscordBotToken;
 use App\Http\Middleware\VerifyPostmarkWebhookSignature;
 use Illuminate\Support\Facades\Route;
 
@@ -60,6 +62,11 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
     Route::post('/webhooks/postmark/inbound', [PostmarkInboundController::class, 'handle'])
         ->middleware([VerifyPostmarkWebhookSignature::class, 'throttle:60,1'])
         ->name('webhooks.postmark.inbound');
+
+    // Called by the Velo Discord bot (/kanaal) — no Sanctum auth, verified by the shared bot token
+    Route::post('/discord/guilds', [DiscordGuildController::class, 'store'])
+        ->middleware([VerifyDiscordBotToken::class, 'throttle:30,1'])
+        ->name('discord.guilds.store');
 
     // Authenticated routes
     Route::middleware('auth:sanctum')->group(function () {

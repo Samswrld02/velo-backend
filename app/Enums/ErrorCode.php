@@ -29,6 +29,9 @@ enum ErrorCode: string
     // Discord bot
     case BotTokenMissing = 'BOT_TOKEN_MISSING';
     case BotTokenInvalid = 'BOT_TOKEN_INVALID';
+    case DiscordAccountNotLinked = 'DISCORD_ACCOUNT_NOT_LINKED';
+    case DiscordOrganizationAmbiguous = 'DISCORD_ORGANIZATION_AMBIGUOUS';
+    case DiscordGuildTaken = 'DISCORD_GUILD_TAKEN';
 
     // Business Logic
     case AssigneeAlreadyExists = 'ASSIGNEE_ALREADY_EXISTS';
