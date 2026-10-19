@@ -71,7 +71,7 @@ test('the callback links the discord account to the authenticated user', functio
 
     $this->actingAs($this->user)
         ->get(route('auth.discord.callback'))
-        ->assertRedirect('http://frontend.test/settings?discord=connected');
+        ->assertRedirect('http://frontend.test/integrations?discord=connected');
 
     $discordAccount = $this->user->fresh()->discordAccount;
 
@@ -95,7 +95,7 @@ test('linking again updates the existing discord account instead of creating a n
 
     $this->actingAs($this->user)
         ->get(route('auth.discord.callback'))
-        ->assertRedirect('http://frontend.test/settings?discord=connected');
+        ->assertRedirect('http://frontend.test/integrations?discord=connected');
 
     expect($this->user->providers()->count())->toBe(1)
         ->and($this->user->fresh()->discordAccount->provider_user_id)->toBe('222')
@@ -110,7 +110,7 @@ test('a discord account linked to another user cannot be linked again', function
 
     $this->actingAs($this->user)
         ->get(route('auth.discord.callback'))
-        ->assertRedirect('http://frontend.test/settings?discord=taken');
+        ->assertRedirect('http://frontend.test/integrations?discord=taken');
 
     expect($this->user->fresh()->discordAccount)->toBeNull()
         ->and($otherUser->fresh()->discordAccount->provider_user_id)->toBe('123');
@@ -121,7 +121,7 @@ test('a failed or cancelled discord flow redirects back with an error', function
 
     $this->actingAs($this->user)
         ->get(route('auth.discord.callback'))
-        ->assertRedirect('http://frontend.test/settings?discord=error');
+        ->assertRedirect('http://frontend.test/integrations?discord=error');
 
     expect($this->user->fresh()->discordAccount)->toBeNull();
 })->with([

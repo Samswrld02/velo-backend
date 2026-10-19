@@ -57,6 +57,6 @@ class DiscordConnectionController extends Controller
 
     private function redirectToFrontend(string $status): RedirectResponse
     {
-        return redirect()->away(config('app.frontend_url').'/settings?discord='.$status);
+        return redirect()->away(config('app.frontend_url').'/integrations?discord='.$status);
     }
 }
