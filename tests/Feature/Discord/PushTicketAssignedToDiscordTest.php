@@ -73,7 +73,7 @@ test('assigning a user with a linked discord account pushes the payload to redis
         ->withArgs(function (string $list, string $json) {
             $payload = json_decode($json, true);
 
-            return $list === 'discord:ticket_assigned'
+            return $list === 'discord:events'
                 && $payload['type'] === 'ticket.assigned'
                 && $payload['discord_user_id'] === '123456789012345678'
                 && $payload['ticket_id'] === $this->ticket->id

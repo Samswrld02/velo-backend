@@ -3,13 +3,12 @@
 namespace App\Listeners;
 
 use App\Events\TicketAssigned;
+use App\Services\DiscordService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Support\Facades\Redis;
 
 class PushTicketAssignedToDiscord implements ShouldQueue
 {
-    public const REDIS_LIST = 'discord:ticket_assigned';
-
     public function handle(TicketAssigned $event): void
     {
         $assignee = $event->assignee;
@@ -24,7 +23,7 @@ class PushTicketAssignedToDiscord implements ShouldQueue
             return;
         }
 
-        Redis::connection('discord')->rpush(self::REDIS_LIST, json_encode([
+        Redis::connection('discord')->rpush(DiscordService::BOT_EVENTS_LIST, json_encode([
             'type' => 'ticket.assigned',
             'discord_user_id' => $discordAccount->provider_user_id,
             'ticket_id' => $assignee->ticket->id,
