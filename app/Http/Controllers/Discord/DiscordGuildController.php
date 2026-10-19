@@ -75,7 +75,7 @@ class DiscordGuildController extends Controller
         );
 
         return response()->json(
-            ['message' => "Kanaal #{$guild->channel_name} gekoppeld aan Velo ✅"],
+            ['message' => "Kanaal #{$guild->channel_name} gekoppeld aan Velo✅"],
             $guild->wasRecentlyCreated ? 201 : 200,
         );
     }
