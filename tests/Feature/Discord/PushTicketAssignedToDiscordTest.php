@@ -77,7 +77,7 @@ test('assigning a user with a linked discord account pushes the payload to redis
                 && $payload['type'] === 'ticket.assigned'
                 && $payload['discord_user_id'] === '123456789012345678'
                 && $payload['ticket_id'] === $this->ticket->id
-                && $payload['ticket_number'] === $this->ticket->ticket_number
+                && $payload['ticket_number'] === (string) $this->ticket->ticket_number // the Go bot reads it as a string
                 && $payload['subject'] === 'Printer werkt niet'
                 && $payload['assigned_by'] === 'Sam'
                 && $payload['url'] === 'http://frontend.test/tickets/'.$this->ticket->id

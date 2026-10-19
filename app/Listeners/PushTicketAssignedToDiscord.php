@@ -28,7 +28,7 @@ class PushTicketAssignedToDiscord implements ShouldQueue
             'type' => 'ticket.assigned',
             'discord_user_id' => $discordAccount->provider_user_id,
             'ticket_id' => $assignee->ticket->id,
-            'ticket_number' => $assignee->ticket->ticket_number,
+            'ticket_number' => "{$assignee->ticket->ticket_number}",
             'subject' => $assignee->ticket->subject,
             'assigned_by' => $event->assignedBy->name,
             'url' => config('app.frontend_url').'/tickets/'.$assignee->ticket->id,
