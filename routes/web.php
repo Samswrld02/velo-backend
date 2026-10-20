@@ -7,7 +7,7 @@ Route::get('/', function () {
     return view('welcome');
 });
 
-//discord oath endpoints
+// discord oath endpoints
 Route::middleware('auth')->prefix('auth/discord')->name('auth.discord.')->group(function () {
     Route::get('redirect', [DiscordConnectionController::class, 'redirect'])->name('redirect');
     Route::get('callback', [DiscordConnectionController::class, 'callback'])->name('callback');

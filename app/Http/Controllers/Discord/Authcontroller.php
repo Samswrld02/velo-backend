@@ -4,36 +4,36 @@ namespace App\Http\Controllers\Discord;
 
 use App\Http\Controllers\Controller;
 // use Illuminate\Http\Request;
-use Laravel\Socialite\Facades\Socialite;
 use App\Models\User;
-use Illuminate\Support\Str;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Laravel\Socialite\Facades\Socialite;
 
 class Authcontroller extends Controller
 {
-    public function discord() {
+    public function discord()
+    {
         return Socialite::driver('discord')->redirect();
     }
 
-    public function discordRedirect() {
+    public function discordRedirect()
+    {
         $user = Socialite::driver('discord')->user();
 
-       $user = User::firstOrCreate(
+        $user = User::firstOrCreate(
             [
-                'email' => $user->email
-            ], 
+                'email' => $user->email,
+            ],
             [
                 'name' => $user->name,
-                'password' => Hash::make(Str::random(8))
+                'password' => Hash::make(Str::random(8)),
             ]
         );
-
-        
 
         Auth::login($user, true);
 
         return redirect(to: '/');
-        
+
     }
 }
