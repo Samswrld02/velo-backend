@@ -11,6 +11,11 @@ use Illuminate\Support\Facades\Log;
 class DiscordService
 {
     /**
+     * Redis list the Velo Discord bot reads; it switches on the payload's type.
+     */
+    public const BOT_EVENTS_LIST = 'discord:events';
+
+    /**
      * @var array<string, array{emoji: string, title: string, color: int}>
      */
     private const EVENT_CONFIG = [

@@ -33,6 +33,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'org' => SetCurrentOrganization::class,
             'admin' => RequireAdmin::class,
         ]);
+
+        $middleware->redirectGuestsTo(fn () => config('app.frontend_url').'/login');
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->renderable(function (ValidationException $e, Request $request) {

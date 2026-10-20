@@ -39,6 +39,9 @@ use App\Http\Controllers\Api\V1\TicketTagController;
 use App\Http\Controllers\Api\V1\TrelloCommandController;
 use App\Http\Controllers\Api\V1\TrelloController;
 use App\Http\Controllers\Api\V1\UserRoleController;
+use App\Http\Controllers\Discord\DiscordConnectionController;
+use App\Http\Controllers\Discord\DiscordGuildController;
+use App\Http\Middleware\VerifyDiscordBotToken;
 use App\Http\Middleware\VerifyPostmarkWebhookSignature;
 use Illuminate\Support\Facades\Route;
 
@@ -60,10 +63,18 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         ->middleware([VerifyPostmarkWebhookSignature::class, 'throttle:60,1'])
         ->name('webhooks.postmark.inbound');
 
+    // Called by the Velo Discord bot (/kanaal) — no Sanctum auth, verified by the shared bot token
+    Route::post('/discord/guilds', [DiscordGuildController::class, 'store'])
+        ->middleware([VerifyDiscordBotToken::class, 'throttle:30,1'])
+        ->name('discord.guilds.store');
+
     // Authenticated routes
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('/me', [AuthController::class, 'me'])->name('auth.me');
         Route::post('/logout', [AuthController::class, 'logout'])->name('auth.logout');
+
+        // Discord account link of the logged-in user — outside org middleware, it's per user
+        Route::get('/discord/status', [DiscordConnectionController::class, 'status'])->name('discord.status');
 
         // Organizations — outside org middleware (no X-Organization-Id needed)
         Route::get('/organizations', [OrganizationController::class, 'index'])->name('organizations.index');
@@ -172,6 +183,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::apiResource('automation-rules/{rule}/actions', AutomationActionController::class)->except(['show']);
             // Discord (BE-24)
             Route::patch('inboxes/{inbox}/discord', [DiscordHookController::class, 'update'])->name('inboxes.discord');
+            Route::get('discord/guilds', [DiscordGuildController::class, 'index'])->name('discord.guilds.index');
             // Trello (BE-25)
             Route::get('trello/oauth-url', [TrelloController::class, 'oauthUrl'])->name('trello.oauth-url');
             Route::get('trello/boards', [TrelloController::class, 'boards'])->name('trello.boards');
