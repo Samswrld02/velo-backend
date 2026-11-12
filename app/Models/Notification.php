@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $inbox_id
  * @property string|null $crm_deal_id
  * @property string|null $user_id
+ * @property string|null $ticket_notepad_entry_id
  */
 class Notification extends Model
 {
@@ -24,11 +25,15 @@ class Notification extends Model
     protected $fillable = [
         'inbox_id',
         'ticket_id',
+        'ticket_notepad_entry_id',
+        'ticket_message_id',
         'crm_deal_id',
         'user_id',
         'type',
         'customer_name',
         'subject',
+        'preview',
+        'link_path',
         'ticket_number',
         'is_read',
     ];
@@ -46,7 +51,9 @@ class Notification extends Model
                 ? $notification->inbox()->withoutGlobalScopes()->value('organization_id')
                 : ($notification->crm_deal_id
                     ? $notification->crmDeal()->withoutGlobalScopes()->value('organization_id')
-                    : null);
+                    : ($notification->ticket_id
+                        ? $notification->ticket()->withoutGlobalScopes()->value('organization_id')
+                        : null));
 
             if ($organizationId) {
                 NotificationCreated::dispatch(
@@ -77,6 +84,11 @@ class Notification extends Model
     public function ticket(): BelongsTo
     {
         return $this->belongsTo(Ticket::class);
+    }
+
+    public function notepadEntry(): BelongsTo
+    {
+        return $this->belongsTo(TicketNotepadEntry::class, 'ticket_notepad_entry_id');
     }
 
     public function crmDeal(): BelongsTo

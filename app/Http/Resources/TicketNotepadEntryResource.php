@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\TicketNotepadEntry;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Storage;
@@ -25,6 +26,11 @@ class TicketNotepadEntryResource extends JsonResource
             'created_by' => $this->created_by,
             'created_at' => $this->created_at->toISOString(),
             'updated_at' => $this->updated_at->toISOString(),
+            'mentions' => $this->whenLoaded('mentionedUsers', fn () => $this->mentionedUsers->map(fn (User $user): array => [
+                'user_id' => $user->id,
+                'name' => $user->name,
+                'mentioned_at' => $user->pivot->created_at->toISOString(),
+            ])->values()->all(), []),
         ];
     }
 }

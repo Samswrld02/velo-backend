@@ -3,6 +3,7 @@
 use App\Models\InboxUser;
 use App\Models\OrganizationUser;
 use App\Models\Ticket;
+use App\Models\TicketAssignee;
 use App\Models\User;
 use Illuminate\Support\Facades\Broadcast;
 
@@ -21,6 +22,8 @@ Broadcast::channel('ticket.{ticketId}', function (User $user, string $ticketId):
 
     if ($user->isAdmin() || InboxUser::where('inbox_id', $ticket->inbox_id)
         ->where('user_id', $user->id)
+        ->exists() || TicketAssignee::where('user_id', $user->id)
+        ->where('ticket_id', $ticket->id)
         ->exists()) {
         return ['id' => $user->id, 'name' => $user->name];
     }

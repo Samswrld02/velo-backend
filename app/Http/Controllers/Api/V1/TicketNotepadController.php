@@ -2,11 +2,14 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Events\UsersMentioned;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\TicketNotepad\StoreTicketNotepadRequest;
 use App\Http\Resources\TicketNotepadEntryResource;
 use App\Models\Ticket;
 use App\Models\TicketNotepadEntry;
+use App\Models\User;
+use App\Services\MentionService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -22,13 +25,14 @@ class TicketNotepadController extends Controller
         $this->authorize('view', $ticket);
 
         $entries = $ticket->notepadEntries()
+            ->with('mentionedUsers')
             ->orderBy('order_index')
             ->get();
 
         return TicketNotepadEntryResource::collection($entries)->response();
     }
 
-    public function store(StoreTicketNotepadRequest $request, Ticket $ticket): JsonResponse
+    public function store(StoreTicketNotepadRequest $request, Ticket $ticket, MentionService $mentionService): JsonResponse
     {
         $this->ensureOrganizationScope($ticket);
         $this->authorize('update', $ticket);
@@ -53,12 +57,15 @@ class TicketNotepadController extends Controller
 
         $entry = $ticket->notepadEntries()->create($data);
 
+        $this->syncMentions($entry, $request->user(), $mentionService);
+        $entry->load('mentionedUsers');
+
         return (new TicketNotepadEntryResource($entry))
             ->response()
             ->setStatusCode(201);
     }
 
-    public function update(Request $request, Ticket $ticket, TicketNotepadEntry $entry): TicketNotepadEntryResource
+    public function update(Request $request, Ticket $ticket, TicketNotepadEntry $entry, MentionService $mentionService): TicketNotepadEntryResource
     {
         $this->ensureOrganizationScope($ticket);
         $this->authorize('update', $ticket);
@@ -77,6 +84,12 @@ class TicketNotepadController extends Controller
         ]);
 
         $entry->update($validated);
+
+        if (array_key_exists('content', $validated)) {
+            $this->syncMentions($entry, $request->user(), $mentionService);
+        }
+
+        $entry->load('mentionedUsers');
 
         return new TicketNotepadEntryResource($entry);
     }
@@ -114,6 +127,18 @@ class TicketNotepadController extends Controller
         $entry->delete();
 
         return response()->noContent();
+    }
+
+    /**
+     * Store the mentions of an entry and notify only the users that are newly mentioned.
+     */
+    private function syncMentions(TicketNotepadEntry $entry, User $author, MentionService $mentionService): void
+    {
+        $newlyMentionedUsers = $mentionService->syncMentions($entry, $author);
+
+        if ($newlyMentionedUsers->isNotEmpty()) {
+            UsersMentioned::dispatch($entry, $author, $newlyMentionedUsers);
+        }
     }
 
     private function ensureOrganizationScope(Ticket $ticket): void
