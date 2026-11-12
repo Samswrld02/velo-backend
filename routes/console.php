@@ -13,7 +13,7 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::job(SyncGmailInboxJob::class)
-    ->everyMinute()
+    ->everyThirtySeconds()
     ->name('sync-gmail-inbox')
     ->withoutOverlapping();
 
