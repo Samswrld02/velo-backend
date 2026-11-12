@@ -1,21 +1,6 @@
-services:
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
-    volumes:
-      - ./docker/prod/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    networks:
-      - velo
-    depends_on:
-      - app
-      - reverb
+name: velo
 
+services:
   app:
     build:
       context: .
@@ -35,8 +20,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    expose:
-      - "80"
+    ports:
+      - "127.0.0.1:8000:80"
 
   queue:
     image: velo-backend:prod
@@ -88,8 +73,8 @@ services:
         condition: service_healthy
       app:
         condition: service_started
-    expose:
-      - "8080"
+    ports:
+      - "127.0.0.1:8080:8080"
 
   mysql:
     image: mysql:8.4
@@ -130,6 +115,4 @@ networks:
 volumes:
   mysql_data:
   redis_data:
-  caddy_data:
-  caddy_config:
   storage_data:
