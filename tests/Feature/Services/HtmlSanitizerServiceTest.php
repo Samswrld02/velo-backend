@@ -30,3 +30,24 @@ test('it keeps the existing allowed markup', function () {
     expect($this->sanitizer->sanitize($html))
         ->toBe('<p><strong>Vet</strong> en <a href="https://velo.nl" target="_blank" rel="noreferrer noopener">link</a></p>');
 });
+
+test('it creates the htmlpurifier cache directory when missing', function () {
+    $cachePath = storage_path('framework/htmlpurifier');
+
+    if (is_dir($cachePath)) {
+        foreach (new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($cachePath, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST,
+        ) as $item) {
+            $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
+        }
+        rmdir($cachePath);
+    }
+
+    expect(is_dir($cachePath))->toBeFalse();
+
+    $sanitizer = new HtmlSanitizerService(disableCache: false);
+
+    expect(is_dir($cachePath))->toBeTrue()
+        ->and($sanitizer->sanitize('<p>ok</p>'))->toBe('<p>ok</p>');
+});

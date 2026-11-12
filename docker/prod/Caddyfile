@@ -1,0 +1,27 @@
+velo.nict.works {
+	encode gzip
+
+	handle /api* {
+		reverse_proxy app:80
+	}
+
+	handle /sanctum* {
+		reverse_proxy app:80
+	}
+
+	handle /auth* {
+		reverse_proxy app:80
+	}
+
+	handle /up {
+		reverse_proxy app:80
+	}
+
+	handle /app* {
+		reverse_proxy reverb:8080
+	}
+
+	handle {
+		respond "Velo API is running" 200
+	}
+}

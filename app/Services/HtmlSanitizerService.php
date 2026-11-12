@@ -30,7 +30,13 @@ class HtmlSanitizerService
         if ($disableCache) {
             $config->set('Cache.DefinitionImpl', null);
         } else {
-            $config->set('Cache.SerializerPath', storage_path('framework/htmlpurifier'));
+            $cachePath = storage_path('framework/htmlpurifier');
+
+            if (! is_dir($cachePath)) {
+                mkdir($cachePath, 0775, true);
+            }
+
+            $config->set('Cache.SerializerPath', $cachePath);
         }
 
         $this->allowMentionAttributes($config);
