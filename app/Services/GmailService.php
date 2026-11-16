@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Inbox;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -128,7 +129,11 @@ class GmailService
         $afterSeconds = intdiv($afterTimestampMs, 1000);
         $messages = [];
         $pageToken = null;
-        $historyId = null;
+
+        // messages.list does not return a historyId, so read the mailbox's current
+        // one up front. Taking it before listing means mail arriving during the
+        // backfill is picked up by the next incremental sync instead of being lost.
+        $historyId = $this->fetchCurrentHistoryId($accessToken);
 
         do {
             $params = [
@@ -150,11 +155,6 @@ class GmailService
             $data = $response->json();
             $messageIds = $data['messages'] ?? [];
 
-            // Capture historyId from each page (last page wins)
-            if (isset($data['historyId'])) {
-                $historyId = $data['historyId'];
-            }
-
             foreach ($messageIds as $messageRef) {
                 $fullMessage = $this->fetchFullMessage($accessToken, $messageRef['id']);
                 if ($fullMessage) {
@@ -166,6 +166,22 @@ class GmailService
         } while ($pageToken);
 
         return ['messages' => $messages, 'historyId' => $historyId];
+    }
+
+    /**
+     * Fetch the mailbox's current historyId via users.getProfile.
+     */
+    private function fetchCurrentHistoryId(string $accessToken): ?string
+    {
+        $response = Http::withToken($accessToken)->get(self::GMAIL_API_BASE.'/profile');
+
+        if (! $response->successful()) {
+            throw new \RuntimeException('Gmail profiel ophalen mislukt: '.$response->body());
+        }
+
+        $historyId = $response->json('historyId');
+
+        return $historyId !== null ? (string) $historyId : null;
     }
 
     /**
@@ -229,14 +245,26 @@ class GmailService
     /**
      * Fetch a single full message from Gmail API.
      *
+     * Connection resets are retried; if the message still can't be fetched it is
+     * skipped (null) so one flaky request doesn't abort the whole inbox sync.
+     *
      * @return array<string, mixed>|null
      */
-    private function fetchFullMessage(string $accessToken, string $messageId): ?array
+    public function fetchFullMessage(string $accessToken, string $messageId): ?array
     {
-        $response = Http::withToken($accessToken)
-            ->get(self::GMAIL_API_BASE."/messages/{$messageId}", [
-                'format' => 'full',
+        try {
+            $response = Http::withToken($accessToken)
+                ->retry(3, 500, fn (\Throwable $e): bool => $e instanceof ConnectionException, throw: false)
+                ->get(self::GMAIL_API_BASE."/messages/{$messageId}", [
+                    'format' => 'full',
+                ]);
+        } catch (ConnectionException $e) {
+            Log::channel('gmail')->warning("Gmail bericht ophalen mislukt na herhaalde pogingen: {$messageId}", [
+                'error' => $e->getMessage(),
             ]);
+
+            return null;
+        }
 
         if (! $response->successful()) {
             Log::channel('gmail')->warning("Gmail bericht ophalen mislukt: {$messageId}", [
