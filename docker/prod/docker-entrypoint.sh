@@ -21,7 +21,7 @@ chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache 2
 
 case "$ROLE" in
     queue)
-        exec php artisan queue:work --sleep=1 --tries=3 --timeout=90
+        exec php artisan queue:work --queue=default,gmail --sleep=1 --tries=3 --timeout=90
         ;;
     scheduler)
         exec php artisan schedule:work
