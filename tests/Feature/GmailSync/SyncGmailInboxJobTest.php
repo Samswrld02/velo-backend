@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Sleep;
 
 /**
  * Build a fake Gmail API message payload.
@@ -67,10 +68,15 @@ function fakeGmailApiResponses(array $messages, string $historyId = '12345'): ar
 {
     $messageList = array_map(fn ($m) => ['id' => $m['id'], 'threadId' => $m['threadId']], $messages);
 
+    // Mirrors the real Gmail API: messages.list has no historyId,
+    // the mailbox's current historyId only comes from users.getProfile.
     $responses = [
+        'gmail.googleapis.com/gmail/v1/users/me/profile' => Http::response([
+            'emailAddress' => 'inbox@test.com',
+            'historyId' => $historyId,
+        ]),
         'gmail.googleapis.com/gmail/v1/users/me/messages?*' => Http::response([
             'messages' => $messageList,
-            'historyId' => $historyId,
         ]),
     ];
 
@@ -1152,4 +1158,58 @@ test('incremental sync with no new messages still updates history_id', function 
     $inbox->refresh();
     expect($inbox->gmail_credentials['history_id'])->toBe('70001');
     expect(Ticket::withoutGlobalScopes()->count())->toBe(0);
+});
+
+// --- Connection resets from the Gmail API ---
+
+test('backfill retries a message after a connection reset', function () {
+    Sleep::fake();
+    $inbox = createGmailInbox();
+    $flaky = fakeGmailMessage(['id' => 'flaky-msg', 'threadId' => 'thread-flaky']);
+    $stable = fakeGmailMessage(['id' => 'stable-msg', 'threadId' => 'thread-stable']);
+
+    Http::fake([
+        ...fakeGmailApiResponses([$flaky, $stable], '800001'),
+        'gmail.googleapis.com/gmail/v1/users/me/messages/flaky-msg?*' => Http::sequence()
+            ->pushFailedConnection('cURL error 35: Recv failure: Connection reset by peer')
+            ->push($flaky),
+    ]);
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(Ticket::withoutGlobalScopes()->count())->toBe(2);
+    expect($inbox->refresh()->gmail_credentials['history_id'])->toBe('800001');
+});
+
+test('backfill keeps syncing other messages when one keeps failing to connect', function () {
+    Sleep::fake();
+    $inbox = createGmailInbox();
+    $broken = fakeGmailMessage(['id' => 'broken-msg', 'threadId' => 'thread-broken']);
+    $stable = fakeGmailMessage(['id' => 'stable-msg', 'threadId' => 'thread-stable']);
+
+    Http::fake([
+        ...fakeGmailApiResponses([$broken, $stable], '800002'),
+        'gmail.googleapis.com/gmail/v1/users/me/messages/broken-msg?*' => Http::failedConnection('Connection reset by peer'),
+    ]);
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(TicketMessage::where('gmail_message_id', 'stable-msg')->exists())->toBeTrue();
+    expect(TicketMessage::where('gmail_message_id', 'broken-msg')->exists())->toBeFalse();
+});
+
+test('incremental sync keeps syncing other messages when one keeps failing to connect', function () {
+    Sleep::fake();
+    $inbox = createGmailInboxWithHistoryId(historyId: '90000');
+    $stable = fakeGmailMessage(['id' => 'stable-msg', 'threadId' => 'thread-stable']);
+
+    Http::fake([
+        'gmail.googleapis.com/gmail/v1/users/me/messages/broken-msg?*' => Http::failedConnection('Connection reset by peer'),
+        'gmail.googleapis.com/gmail/v1/users/me/messages/stable-msg?*' => Http::response($stable),
+        ...fakeGmailHistoryApiResponse(['broken-msg', 'stable-msg'], '90001'),
+    ]);
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(TicketMessage::where('gmail_message_id', 'stable-msg')->exists())->toBeTrue();
 });

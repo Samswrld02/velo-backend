@@ -27,7 +27,6 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -115,7 +114,7 @@ class SyncGmailInboxJob implements ShouldQueue
 
                 // Fetch full message details for each changed message
                 foreach ($historyResult['messageIds'] as $messageId) {
-                    $fullMessage = $this->fetchFullMessage($accessToken, $gmailService, $messageId);
+                    $fullMessage = $gmailService->fetchFullMessage($accessToken, $messageId);
                     if ($fullMessage) {
                         $messages[] = $fullMessage;
                     }
@@ -193,29 +192,6 @@ class SyncGmailInboxJob implements ShouldQueue
         $inbox->saveQuietly();
 
         return $processedCount;
-    }
-
-    /**
-     * Fetch a single full message via GmailService for incremental sync.
-     *
-     * @return array<string, mixed>|null
-     */
-    private function fetchFullMessage(string $accessToken, GmailService $gmailService, string $messageId): ?array
-    {
-        $response = Http::withToken($accessToken)
-            ->get('https://gmail.googleapis.com/gmail/v1/users/me/messages/'.$messageId, [
-                'format' => 'full',
-            ]);
-
-        if (! $response->successful()) {
-            Log::channel('gmail')->warning("Gmail bericht ophalen mislukt: {$messageId}", [
-                'status' => $response->status(),
-            ]);
-
-            return null;
-        }
-
-        return $response->json();
     }
 
     /**
