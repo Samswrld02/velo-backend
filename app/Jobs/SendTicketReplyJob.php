@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Enums\MessageAuthorType;
+use App\Enums\MessageVisibility;
 use App\Models\EmailTemplate;
 use App\Models\TicketMessage;
 use App\Services\GmailService;
@@ -108,10 +109,16 @@ class SendTicketReplyJob implements ShouldQueue
         // Append quoted previous message for mail conversation continuity.
         // Prefer the explicitly linked parent; fall back to the most recent
         // preceding message in the thread (may be null for the first reply).
-        $parentMessage = $message->inReplyTo
+        // Internal notes are for colleagues only and must never be quoted.
+        $linkedParent = $message->inReplyTo?->visibility === MessageVisibility::Public
+            ? $message->inReplyTo
+            : null;
+
+        $parentMessage = $linkedParent
             ?? TicketMessage::withoutGlobalScopes()
                 ->where('ticket_id', $ticket->id)
                 ->where('id', '!=', $message->id)
+                ->where('visibility', MessageVisibility::Public)
                 ->whereNotNull('body')
                 ->where('body', '!=', '')
                 ->latest('created_at')
@@ -137,9 +144,10 @@ class SendTicketReplyJob implements ShouldQueue
 
         $from = $inbox->reply_from_email ?: $inbox->email_address ?: config('mail.from.address');
 
-        // Look up the RFC 2822 Message-ID from the most recent message in this thread
-        // for email threading (In-Reply-To / References headers)
+        // Look up the RFC 2822 Message-ID from the most recent public message in this
+        // thread for email threading (In-Reply-To / References headers)
         $inReplyTo = TicketMessage::where('ticket_id', $ticket->id)
+            ->where('visibility', MessageVisibility::Public)
             ->whereNotNull('rfc_message_id')
             ->latest('created_at')
             ->value('rfc_message_id');
