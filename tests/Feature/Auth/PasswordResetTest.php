@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\User;
+use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
@@ -19,6 +20,24 @@ test('forgot-password with valid email returns 200 with neutral message', functi
 
     $response->assertOk()
         ->assertJsonPath('message', 'Als dit e-mailadres bij ons bekend is, ontvangt u een herstelmail.');
+});
+
+test('forgot-password sends a reset link pointing to the frontend', function () {
+    Notification::fake();
+    config(['app.frontend_url' => 'http://frontend.test']);
+    $user = User::factory()->create(['email' => 'jan+velo@example.com']);
+
+    $this->postJson('/api/v1/forgot-password', [
+        'email' => $user->email,
+    ])->assertOk();
+
+    // Notification::fake() bouwt de mail niet, dus we roepen toMail() zelf aan.
+    Notification::assertSentTo($user, ResetPassword::class, function (ResetPassword $notification) use ($user) {
+        $expectedUrl = 'http://frontend.test/reset-password?token='.$notification->token
+            .'&email='.urlencode('jan+velo@example.com');
+
+        return $notification->toMail($user)->actionUrl === $expectedUrl;
+    });
 });
 
 test('forgot-password with unknown email returns same 200 neutral message', function () {
