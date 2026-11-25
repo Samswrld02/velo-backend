@@ -752,6 +752,101 @@ it('prefers in_reply_to_message_id over fallback query for quote', function (): 
     });
 });
 
+// --- Internal notes must never reach the customer ---
+
+it('does not quote an internal note in the fallback quote', function (): void {
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $this->contact->id,
+        'visibility' => MessageVisibility::Public,
+        'body' => '<p>Vraag van de klant.</p>',
+        'created_at' => now()->subHours(2),
+    ]);
+
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Agent,
+        'author_id' => $this->user->id,
+        'visibility' => MessageVisibility::Internal,
+        'body' => '<p>Interne notitie voor collega.</p>',
+        'created_at' => now()->subHour(),
+    ]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(function ($request) {
+        $data = $request->data();
+
+        return str_contains($request->url(), 'postmarkapp.com')
+            && str_contains($data['HtmlBody'], 'Vraag van de klant.')
+            && ! str_contains($data['HtmlBody'], 'Interne notitie voor collega.');
+    });
+});
+
+it('does not quote an internal note even when linked via in_reply_to_message_id', function (): void {
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $this->contact->id,
+        'visibility' => MessageVisibility::Public,
+        'body' => '<p>Vraag van de klant.</p>',
+        'created_at' => now()->subHours(2),
+    ]);
+
+    $internalNote = TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Agent,
+        'author_id' => $this->user->id,
+        'visibility' => MessageVisibility::Internal,
+        'body' => '<p>Interne notitie voor collega.</p>',
+        'created_at' => now()->subHour(),
+    ]);
+
+    $this->message->update(['in_reply_to_message_id' => $internalNote->id]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(function ($request) {
+        $data = $request->data();
+
+        return str_contains($request->url(), 'postmarkapp.com')
+            && str_contains($data['HtmlBody'], 'Vraag van de klant.')
+            && ! str_contains($data['HtmlBody'], 'Interne notitie voor collega.');
+    });
+});
+
+it('does not use an internal note rfc_message_id for threading', function (): void {
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'visibility' => MessageVisibility::Public,
+        'rfc_message_id' => '<customer-msg@mail.gmail.com>',
+        'created_at' => now()->subHours(2),
+    ]);
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Agent,
+        'visibility' => MessageVisibility::Internal,
+        'rfc_message_id' => '<internal-note@velo.local>',
+        'created_at' => now()->subHour(),
+    ]);
+
+    $postmarkService = Mockery::mock(PostmarkService::class);
+    $postmarkService->shouldReceive('sendEmail')
+        ->once()
+        ->withArgs(function (string $from, string $to, string $subject, string $htmlBody, ?string $inReplyTo) {
+            return $inReplyTo === '<customer-msg@mail.gmail.com>';
+        })
+        ->andReturn(['MessageID' => 'pm-public-thread', 'ErrorCode' => 0, 'Message' => 'OK']);
+
+    (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        app(GmailService::class),
+        $postmarkService,
+        app(TemplateVariableService::class),
+    );
+});
+
 it('logs critical when job permanently fails', function (): void {
     Log::spy();
 
