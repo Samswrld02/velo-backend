@@ -37,6 +37,7 @@ use App\Policies\SlaPolicyPolicy;
 use App\Policies\TicketPolicy;
 use App\Policies\TicketTagPolicy;
 use App\Services\HtmlSanitizerService;
+use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -95,6 +96,13 @@ class AppServiceProvider extends ServiceProvider
                         'code' => ErrorCode::RateLimitExceeded->value,
                     ], 429, $headers);
                 });
+        });
+
+        // The reset form lives in the SPA, so the mail links to the frontend page
+        // instead of Laravel's default (non-existent) password.reset route.
+        ResetPassword::createUrlUsing(function (User $notifiable, string $token): string {
+            return config('app.frontend_url').'/reset-password?token='.$token
+                .'&email='.urlencode($notifiable->getEmailForPasswordReset());
         });
 
         Gate::before(function (User $user, string $ability): ?bool {
