@@ -16,12 +16,15 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
+use Laravel\Fortify\Events\TwoFactorAuthenticationChallenged;
 
 class AuthController extends Controller
 {
     public function login(LoginRequest $request): JsonResponse
     {
-        if (! Auth::attempt($request->only('email', 'password'))) {
+        $guard = Auth::guard('web');
+
+        if (! $guard->validate($request->only('email', 'password'))) {
             return response()->json([
                 'message' => 'De inloggegevens zijn onjuist.',
                 'code' => ErrorCode::InvalidCredentials->value,
@@ -29,19 +32,24 @@ class AuthController extends Controller
         }
 
         /** @var User $user */
-        $user = Auth::user();
+        $user = $guard->getLastAttempted();
 
         if (! $user->active) {
-            Auth::guard('web')->logout();
-            $request->session()->invalidate();
-            $request->session()->regenerateToken();
-
             return response()->json([
                 'message' => 'Uw account is gedeactiveerd.',
                 'code' => ErrorCode::AccountDeactivated->value,
             ], 403);
         }
 
+        if ($user->hasEnabledTwoFactorAuthentication()) {
+            $request->session()->put('login.id', $user->getKey());
+
+            TwoFactorAuthenticationChallenged::dispatch($user);
+
+            return response()->json(['two_factor' => true]);
+        }
+
+        $guard->login($user);
         $request->session()->regenerate();
 
         $user->load('roles');
