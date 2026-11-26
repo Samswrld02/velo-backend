@@ -24,6 +24,7 @@ class UserResource extends JsonResource
                 ? $this->roles->contains(fn (UserRole $r): bool => $r->role === AppRole::Admin)
                 : $this->isAdmin(),
             'active' => $this->active,
+            'two_factor_enabled' => $this->hasEnabledTwoFactorAuthentication(),
             'email_signature' => $this->email_signature,
             'function_title' => $this->function_title,
             'phone' => $this->phone,
