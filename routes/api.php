@@ -30,6 +30,7 @@ use App\Http\Controllers\Api\V1\TicketActivityController;
 use App\Http\Controllers\Api\V1\TicketAssigneeController;
 use App\Http\Controllers\Api\V1\TicketBulkController;
 use App\Http\Controllers\Api\V1\TicketController;
+use App\Http\Controllers\Api\V1\TicketCountController;
 use App\Http\Controllers\Api\V1\TicketEditorSnapshotController;
 use App\Http\Controllers\Api\V1\TicketMentionableUserController;
 use App\Http\Controllers\Api\V1\TicketMessageController;
@@ -106,6 +107,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             // side-effect BulkOperation records for tracking, not simple state updates.
             Route::post('tickets/bulk', [TicketBulkController::class, 'update'])->name('tickets.bulk');
             Route::post('tickets/merge', [TicketBulkController::class, 'merge'])->name('tickets.merge');
+            Route::get('tickets/counts', TicketCountController::class)->name('tickets.counts');
             Route::get('bulk-operations', [BulkOperationController::class, 'index'])->name('bulk-operations.index');
             Route::delete('bulk-operations/{bulkOperation}', [BulkOperationController::class, 'destroy'])->name('bulk-operations.destroy');
 
