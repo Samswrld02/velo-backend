@@ -19,10 +19,12 @@ use App\Models\Ticket;
 use App\Models\TicketMessage;
 use App\Models\TrelloEmailCommand;
 use App\Services\EmailBlockPatternService;
+use App\Services\GmailRateLimitedException;
 use App\Services\GmailService;
 use App\Services\SlaService;
 use App\Services\TrelloService;
 use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -71,11 +73,17 @@ class SyncGmailInboxJob implements ShouldQueue
         ]);
 
         foreach ($inboxes as $inbox) {
+            if ($this->isRateLimited($inbox)) {
+                continue;
+            }
+
             try {
                 $count = $this->syncInbox($inbox, $gmailService, $blockPatternService, $slaService);
                 Log::channel('gmail')->info("Inbox {$inbox->id} ({$inbox->email_address}) sync voltooid", [
                     'processed' => $count,
                 ]);
+            } catch (GmailRateLimitedException $e) {
+                $this->pauseUntil($inbox, $e->retryAfter);
             } catch (\Throwable $e) {
                 Log::channel('gmail')->error("Gmail sync mislukt voor inbox {$inbox->id}", [
                     'exception' => $e::class,
@@ -83,6 +91,29 @@ class SyncGmailInboxJob implements ShouldQueue
                 ]);
             }
         }
+    }
+
+    private function isRateLimited(Inbox $inbox): bool
+    {
+        $rateLimitedUntil = $inbox->gmail_credentials['rate_limited_until'] ?? null;
+
+        return $rateLimitedUntil !== null && Carbon::parse($rateLimitedUntil)->isFuture();
+    }
+
+    /**
+     * Remember Gmail's "Retry after" so the next runs leave this inbox alone:
+     * every call during the block would push the retry time further out.
+     */
+    private function pauseUntil(Inbox $inbox, CarbonInterface $retryAfter): void
+    {
+        $inbox->refresh();
+
+        $credentials = $inbox->gmail_credentials;
+        $credentials['rate_limited_until'] = $retryAfter->toIso8601String();
+        $inbox->gmail_credentials = $credentials;
+        $inbox->saveQuietly();
+
+        Log::channel('gmail')->error("Gmail rate limit voor inbox {$inbox->id}, gepauzeerd tot {$retryAfter->toIso8601String()}");
     }
 
     private function syncInbox(Inbox $inbox, GmailService $gmailService, EmailBlockPatternService $blockPatternService, SlaService $slaService): int
@@ -145,6 +176,8 @@ class SyncGmailInboxJob implements ShouldQueue
                 if ($this->processMessage($message, $inbox, $accessToken, $gmailService, $blockPatternService, $slaService)) {
                     $processedCount++;
                 }
+            } catch (GmailRateLimitedException $e) {
+                throw $e;
             } catch (\Throwable $e) {
                 $summary = $this->extractMessageSummary($message);
                 Log::channel('gmail')->error('Gmail bericht verwerking mislukt', [
@@ -184,11 +217,12 @@ class SyncGmailInboxJob implements ShouldQueue
         // Persist history_id only when zero message failures occurred.
         // Use Eloquent save() so the encrypted:array cast encrypts gmail_credentials properly.
         $inbox->last_synced_at = $newSyncedAt;
+        $freshCredentials = $inbox->gmail_credentials;
+        unset($freshCredentials['rate_limited_until']);
         if (empty($failedTimestamps) && $newHistoryId) {
-            $freshCredentials = $inbox->gmail_credentials;
             $freshCredentials['history_id'] = $newHistoryId;
-            $inbox->gmail_credentials = $freshCredentials;
         }
+        $inbox->gmail_credentials = $freshCredentials;
 
         $inbox->saveQuietly();
 

@@ -16,6 +16,7 @@ use App\Models\Organization;
 use App\Models\Ticket;
 use App\Models\TicketMessage;
 use App\Services\EmailBlockPatternService;
+use App\Services\GmailRateLimitedException;
 use App\Services\GmailService;
 use App\Services\SlaService;
 use GuzzleHttp\Promise\PromiseInterface;
@@ -142,6 +143,11 @@ function createGmailInbox(?Organization $org = null): Inbox
             'connected' => true,
         ],
     ]);
+}
+
+function runSync(Inbox $inbox): void
+{
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
 }
 
 beforeEach(function () {
@@ -936,6 +942,85 @@ test('floors last_synced_at regression at 24 hours ago', function () {
     $floor = now()->subHours(24);
     expect($inbox->last_synced_at->getTimestamp())->toBeGreaterThanOrEqual($floor->getTimestamp() - 2);
     expect($inbox->last_synced_at->getTimestamp())->toBeLessThanOrEqual(now()->getTimestamp());
+});
+
+// --- Rate limiting ---
+
+test('stores rate_limited_until and stops the inbox run on a 429', function () {
+    $inbox = createGmailInbox();
+    Http::fake(['gmail.googleapis.com/*' => Http::response(
+        ['error' => ['code' => 429, 'message' => 'User-rate limit exceeded.  Retry after 2030-01-01T10:00:00.000Z']], 429
+    )]);
+
+    runSync($inbox);
+
+    expect($inbox->refresh()->gmail_credentials['rate_limited_until'])->toBe('2030-01-01T10:00:00+00:00');
+});
+
+test('skips an inbox while rate_limited_until is in the future', function () {
+    $inbox = createGmailInbox();
+    $inbox->update(['gmail_credentials' => [...$inbox->gmail_credentials, 'rate_limited_until' => now()->addMinutes(10)->toIso8601String()]]);
+    Http::fake();
+
+    runSync($inbox);
+
+    Http::assertNothingSent();
+});
+
+test('syncs again and clears rate_limited_until once it has passed', function () {
+    $inbox = createGmailInbox();
+    $inbox->update(['gmail_credentials' => [...$inbox->gmail_credentials, 'rate_limited_until' => now()->subMinute()->toIso8601String()]]);
+    Http::fake(fakeGmailApiResponses([fakeGmailMessage()]));
+
+    runSync($inbox);
+
+    expect($inbox->refresh()->gmail_credentials)->not->toHaveKey('rate_limited_until');
+    expect(Ticket::withoutGlobalScopes()->where('inbox_id', $inbox->id)->count())->toBe(1);
+});
+
+test('a 429 on a single message aborts the run without creating tickets', function () {
+    $inbox = createGmailInbox();
+    $okMessage = fakeGmailMessage();
+    $limitedMessage = fakeGmailMessage();
+    Http::fake([
+        ...fakeGmailApiResponses([$okMessage]),
+        "gmail.googleapis.com/gmail/v1/users/me/messages/{$limitedMessage['id']}?*" => Http::response(['error' => ['code' => 429]], 429),
+        'gmail.googleapis.com/gmail/v1/users/me/messages?*' => Http::response(['messages' => [
+            ['id' => $okMessage['id'], 'threadId' => $okMessage['threadId']],
+            ['id' => $limitedMessage['id'], 'threadId' => $limitedMessage['threadId']],
+        ]]),
+    ]);
+
+    runSync($inbox);
+
+    expect(Ticket::withoutGlobalScopes()->where('inbox_id', $inbox->id)->count())->toBe(0);
+    expect($inbox->refresh()->gmail_credentials)->toHaveKey('rate_limited_until');
+});
+
+test('a 429 while processing a message is not treated as a failed message', function () {
+    $inbox = createGmailInbox();
+    $message = fakeGmailMessage();
+
+    $gmailService = Mockery::mock(GmailService::class);
+    $gmailService->shouldReceive('refreshTokenIfNeeded')->andReturn('test-token');
+    $gmailService->shouldReceive('fetchMessages')->andReturn(['messages' => [$message], 'historyId' => '700001']);
+    $gmailService->shouldReceive('extractMessageBody')->andThrow(new GmailRateLimitedException(now()->addMinutes(15)));
+
+    (new SyncGmailInboxJob($inbox->id))->handle($gmailService, app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect($inbox->refresh()->gmail_credentials)->toHaveKey('rate_limited_until');
+});
+
+test('a rate limited inbox does not stop other inboxes from syncing', function () {
+    $limitedInbox = createGmailInbox();
+    $limitedInbox->update(['gmail_credentials' => [...$limitedInbox->gmail_credentials, 'rate_limited_until' => now()->addMinutes(10)->toIso8601String()]]);
+    $otherInbox = createGmailInbox();
+    Http::fake(fakeGmailApiResponses([fakeGmailMessage()]));
+
+    (new SyncGmailInboxJob)->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(Ticket::withoutGlobalScopes()->where('inbox_id', $otherInbox->id)->count())->toBe(1);
+    expect(Ticket::withoutGlobalScopes()->where('inbox_id', $limitedInbox->id)->count())->toBe(0);
 });
 
 // --- failed() Safety Net ---
