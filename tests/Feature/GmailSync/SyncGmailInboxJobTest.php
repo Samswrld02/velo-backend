@@ -20,6 +20,7 @@ use App\Services\GmailService;
 use App\Services\SlaService;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -347,6 +348,30 @@ test('creates new ticket for new thread', function () {
     expect($ticket->channel->value)->toBe('email');
     expect($ticket->status->value)->toBe('new');
     expect($ticket->inbox_id)->toBe($inbox->id);
+});
+
+test('does not consume a ticket number when creating the ticket fails', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+
+    Ticket::factory()->createQuietly([
+        'organization_id' => $org->id,
+        'inbox_id' => $inbox->id,
+        'ticket_number' => 1,
+    ]);
+
+    $msg = fakeGmailMessage(['threadId' => 'conflicting-thread']);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $nextTicketNumber = DB::table('ticket_number_sequences')
+        ->where('organization_id', $org->id)
+        ->value('next_val');
+
+    expect(Ticket::withoutGlobalScopes()->where('gmail_thread_id', 'conflicting-thread')->exists())->toBeFalse();
+    expect($nextTicketNumber)->toBe(1);
 });
 
 test('reuses existing ticket for same thread', function () {
