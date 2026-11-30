@@ -16,6 +16,17 @@ test('fetchFullMessage throws GmailRateLimitedException with the retry time on a
         });
 });
 
+test('reads the retry time from a compact 429 body with a later capital Z', function () {
+    Http::fake(['gmail.googleapis.com/*' => Http::response(
+        '{"error":{"message":"Retry after 2026-11-30T13:42:21.919Z","status":"RESOURCE_EXHAUSTED_Z"}}', 429
+    )]);
+
+    expect(fn () => app(GmailService::class)->fetchFullMessage('token', 'msg-1'))
+        ->toThrow(function (GmailRateLimitedException $e) {
+            expect($e->retryAfter->toIso8601ZuluString())->toBe('2026-11-30T13:42:21Z');
+        });
+});
+
 test('falls back to fifteen minutes when the 429 body has no retry time', function () {
     $this->freezeTime();
     Http::fake(['gmail.googleapis.com/*' => Http::response(['error' => ['code' => 429]], 429)]);

@@ -452,7 +452,7 @@ class GmailService
             return;
         }
 
-        $retryAfter = preg_match('/Retry after (\S+Z)/', $response->body(), $matches)
+        $retryAfter = preg_match('/Retry after (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)/', $response->body(), $matches)
             ? Carbon::parse($matches[1])
             : now()->addMinutes(15);
 
