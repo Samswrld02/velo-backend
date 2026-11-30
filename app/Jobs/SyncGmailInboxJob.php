@@ -168,44 +168,28 @@ class SyncGmailInboxJob implements ShouldQueue
             }
         }
 
-        if (! $usedIncremental) {
-            // Full 7-day backfill (initial sync or expired historyId)
-            Log::channel('gmail')->info("Inbox {$inbox->id}: volledige backfill gestart (7 dagen)");
-            $afterMs = now()->subDays(7)->getTimestampMs();
-            $result = $gmailService->fetchMessages($accessToken, $afterMs, $this->isNotImportedYet(...));
-            $messages = $result['messages'];
-            $newHistoryId = $result['historyId'];
-        }
-
-        $syncType = $usedIncremental ? 'incrementeel' : 'backfill';
-        Log::channel('gmail')->info("Inbox {$inbox->id}: {$syncType} sync, ".count($messages).' berichten opgehaald');
-
         $processedCount = 0;
         $failedTimestamps = [];
 
-        foreach ($messages as $message) {
-            try {
-                if ($this->processMessage($message, $inbox, $accessToken, $gmailService, $blockPatternService, $slaService)) {
-                    $processedCount++;
-                }
-            } catch (GmailRateLimitedException $e) {
-                throw $e;
-            } catch (\Throwable $e) {
-                $summary = $this->extractMessageSummary($message);
-                Log::channel('gmail')->error('Gmail bericht verwerking mislukt', [
-                    'message_id' => $message['id'],
-                    'inbox_id' => $inbox->id,
-                    'subject' => $summary['subject'],
-                    'from' => $summary['from'],
-                    'error' => $e->getMessage(),
-                ]);
-
-                // Track the internalDate of failed messages so we can regress last_synced_at
-                $internalDateMs = (int) ($message['internalDate'] ?? 0);
-                if ($internalDateMs > 0) {
-                    $failedTimestamps[] = Carbon::createFromTimestampMs($internalDateMs);
-                }
-            }
+        if (! $usedIncremental) {
+            // Full 7-day backfill (initial sync or expired historyId). Each page is
+            // processed as soon as it is fetched, so a 429 or timeout halfway keeps
+            // the earlier pages and the next run skips them.
+            Log::channel('gmail')->info("Inbox {$inbox->id}: volledige backfill gestart (7 dagen)");
+            $afterMs = now()->subDays(7)->getTimestampMs();
+            $result = $gmailService->fetchMessages(
+                $accessToken,
+                $afterMs,
+                $this->isNotImportedYet(...),
+                function (array $pageMessages) use (&$processedCount, &$failedTimestamps, $inbox, $accessToken, $gmailService, $blockPatternService, $slaService): void {
+                    $processedCount += $this->processMessages($pageMessages, $inbox, $accessToken, $gmailService, $blockPatternService, $slaService, $failedTimestamps);
+                },
+            );
+            $processedCount += $this->processMessages($result['messages'], $inbox, $accessToken, $gmailService, $blockPatternService, $slaService, $failedTimestamps);
+            $newHistoryId = $result['historyId'];
+        } else {
+            Log::channel('gmail')->info("Inbox {$inbox->id}: incrementeel sync, ".count($messages).' berichten opgehaald');
+            $processedCount = $this->processMessages($messages, $inbox, $accessToken, $gmailService, $blockPatternService, $slaService, $failedTimestamps);
         }
 
         // Determine new last_synced_at: if any messages failed, regress to
@@ -237,6 +221,51 @@ class SyncGmailInboxJob implements ShouldQueue
         $inbox->gmail_credentials = $freshCredentials;
 
         $inbox->saveQuietly();
+
+        return $processedCount;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $messages
+     * @param  array<int, Carbon>  $failedTimestamps  internalDate of each message that failed, appended to
+     *
+     * @throws GmailRateLimitedException
+     */
+    private function processMessages(
+        array $messages,
+        Inbox $inbox,
+        string $accessToken,
+        GmailService $gmailService,
+        EmailBlockPatternService $blockPatternService,
+        SlaService $slaService,
+        array &$failedTimestamps,
+    ): int {
+        $processedCount = 0;
+
+        foreach ($messages as $message) {
+            try {
+                if ($this->processMessage($message, $inbox, $accessToken, $gmailService, $blockPatternService, $slaService)) {
+                    $processedCount++;
+                }
+            } catch (GmailRateLimitedException $e) {
+                throw $e;
+            } catch (\Throwable $e) {
+                $summary = $this->extractMessageSummary($message);
+                Log::channel('gmail')->error('Gmail bericht verwerking mislukt', [
+                    'message_id' => $message['id'],
+                    'inbox_id' => $inbox->id,
+                    'subject' => $summary['subject'],
+                    'from' => $summary['from'],
+                    'error' => $e->getMessage(),
+                ]);
+
+                // Track the internalDate of failed messages so we can regress last_synced_at
+                $internalDateMs = (int) ($message['internalDate'] ?? 0);
+                if ($internalDateMs > 0) {
+                    $failedTimestamps[] = Carbon::createFromTimestampMs($internalDateMs);
+                }
+            }
+        }
 
         return $processedCount;
     }

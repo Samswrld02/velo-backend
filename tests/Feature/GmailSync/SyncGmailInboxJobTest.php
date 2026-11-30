@@ -998,6 +998,30 @@ test('a 429 on a single message aborts the run without creating tickets', functi
     expect($inbox->refresh()->gmail_credentials)->toHaveKey('rate_limited_until');
 });
 
+test('a 429 on a later backfill page keeps the tickets from earlier pages', function () {
+    $inbox = createGmailInbox();
+    $firstPageMessage = fakeGmailMessage();
+    $secondPageMessage = fakeGmailMessage();
+    Http::fake([
+        'gmail.googleapis.com/gmail/v1/users/me/profile' => Http::response(['historyId' => '800001']),
+        'gmail.googleapis.com/gmail/v1/users/me/messages?*pageToken=page-2*' => Http::response(['messages' => [
+            ['id' => $secondPageMessage['id'], 'threadId' => $secondPageMessage['threadId']],
+        ]]),
+        'gmail.googleapis.com/gmail/v1/users/me/messages?*' => Http::response([
+            'messages' => [['id' => $firstPageMessage['id'], 'threadId' => $firstPageMessage['threadId']]],
+            'nextPageToken' => 'page-2',
+        ]),
+        "gmail.googleapis.com/gmail/v1/users/me/messages/{$firstPageMessage['id']}?*" => Http::response($firstPageMessage),
+        "gmail.googleapis.com/gmail/v1/users/me/messages/{$secondPageMessage['id']}?*" => Http::response(['error' => ['code' => 429]], 429),
+    ]);
+
+    runSync($inbox);
+
+    expect(Ticket::withoutGlobalScopes()->where('gmail_thread_id', $firstPageMessage['threadId'])->exists())->toBeTrue();
+    expect($inbox->refresh()->gmail_credentials)->toHaveKey('rate_limited_until');
+    expect($inbox->gmail_credentials)->not->toHaveKey('history_id');
+});
+
 test('a 429 while processing a message is not treated as a failed message', function () {
     $inbox = createGmailInbox();
     $message = fakeGmailMessage();

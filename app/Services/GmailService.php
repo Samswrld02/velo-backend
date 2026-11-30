@@ -132,9 +132,12 @@ class GmailService
      * Fetch messages from Gmail API with pagination.
      *
      * @param  (\Closure(string): bool)|null  $shouldFetch  return false to skip fetching a message id
+     * @param  (\Closure(array<int, array<string, mixed>>): void)|null  $onPage  receives each page of fetched messages
+     *                                                                           as soon as it is complete; those messages are
+     *                                                                           then left out of the returned list
      * @return array{messages: array<int, array<string, mixed>>, historyId: string|null}
      */
-    public function fetchMessages(string $accessToken, int $afterTimestampMs, ?\Closure $shouldFetch = null): array
+    public function fetchMessages(string $accessToken, int $afterTimestampMs, ?\Closure $shouldFetch = null, ?\Closure $onPage = null): array
     {
         $afterSeconds = intdiv($afterTimestampMs, 1000);
         $messages = [];
@@ -167,6 +170,8 @@ class GmailService
             $data = $response->json();
             $messageIds = $data['messages'] ?? [];
 
+            $pageMessages = [];
+
             foreach ($messageIds as $messageRef) {
                 if ($shouldFetch !== null && ! $shouldFetch($messageRef['id'])) {
                     continue;
@@ -174,8 +179,14 @@ class GmailService
 
                 $fullMessage = $this->fetchFullMessage($accessToken, $messageRef['id']);
                 if ($fullMessage) {
-                    $messages[] = $fullMessage;
+                    $pageMessages[] = $fullMessage;
                 }
+            }
+
+            if ($onPage !== null) {
+                $onPage($pageMessages);
+            } else {
+                array_push($messages, ...$pageMessages);
             }
 
             $pageToken = $data['nextPageToken'] ?? null;
