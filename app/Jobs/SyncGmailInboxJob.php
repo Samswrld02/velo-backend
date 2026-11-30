@@ -93,6 +93,18 @@ class SyncGmailInboxJob implements ShouldQueue
         }
     }
 
+    /**
+     * A backfill only needs the full message when it isn't stored yet, or when its
+     * stored body still has unresolved cid: images that a refetch can fill in.
+     */
+    private function isNotImportedYet(string $gmailMessageId): bool
+    {
+        return ! TicketMessage::query()
+            ->where('gmail_message_id', $gmailMessageId)
+            ->where('body', 'not like', '%cid:%')
+            ->exists();
+    }
+
     private function isRateLimited(Inbox $inbox): bool
     {
         $rateLimitedUntil = $inbox->gmail_credentials['rate_limited_until'] ?? null;
@@ -160,7 +172,7 @@ class SyncGmailInboxJob implements ShouldQueue
             // Full 7-day backfill (initial sync or expired historyId)
             Log::channel('gmail')->info("Inbox {$inbox->id}: volledige backfill gestart (7 dagen)");
             $afterMs = now()->subDays(7)->getTimestampMs();
-            $result = $gmailService->fetchMessages($accessToken, $afterMs);
+            $result = $gmailService->fetchMessages($accessToken, $afterMs, $this->isNotImportedYet(...));
             $messages = $result['messages'];
             $newHistoryId = $result['historyId'];
         }

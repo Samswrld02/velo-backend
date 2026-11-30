@@ -153,6 +153,7 @@ function runSync(Inbox $inbox): void
 beforeEach(function () {
     Queue::fake([ExecuteAutomationRulesJob::class, SendDiscordLogJob::class]);
     Event::fake([TicketUpdated::class, MessageCreated::class]);
+    Sleep::fake();
 });
 
 // --- Inbox Selection ---
@@ -1021,6 +1022,30 @@ test('a rate limited inbox does not stop other inboxes from syncing', function (
 
     expect(Ticket::withoutGlobalScopes()->where('inbox_id', $otherInbox->id)->count())->toBe(1);
     expect(Ticket::withoutGlobalScopes()->where('inbox_id', $limitedInbox->id)->count())->toBe(0);
+});
+
+// --- Backfill throttling ---
+
+test('backfill does not refetch a message that is already imported', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage();
+    TicketMessage::factory()->create(['gmail_message_id' => $msg['id'], 'body' => '<p>Al geimporteerd</p>']);
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    runSync($inbox);
+
+    Http::assertNotSent(fn ($request): bool => str_contains($request->url(), "/messages/{$msg['id']}"));
+});
+
+test('backfill still refetches an imported message whose body has cid references', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage();
+    TicketMessage::factory()->create(['gmail_message_id' => $msg['id'], 'body' => '<img src="cid:image001@domain">']);
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    runSync($inbox);
+
+    Http::assertSent(fn ($request): bool => str_contains($request->url(), "/messages/{$msg['id']}"));
 });
 
 // --- failed() Safety Net ---

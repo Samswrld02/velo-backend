@@ -3,6 +3,7 @@
 use App\Services\GmailRateLimitedException;
 use App\Services\GmailService;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 
 test('fetchFullMessage throws GmailRateLimitedException with the retry time on a 429', function () {
     Http::fake(['gmail.googleapis.com/*' => Http::response(
@@ -75,4 +76,30 @@ test('fetchFullMessage still returns null on a non-429 error', function () {
     Http::fake(['gmail.googleapis.com/*' => Http::response([], 500)]);
 
     expect(app(GmailService::class)->fetchFullMessage('token', 'msg-1'))->toBeNull();
+});
+
+test('fetchFullMessage pauses before calling gmail', function () {
+    Sleep::fake();
+    Http::fake(['gmail.googleapis.com/*' => Http::response(['id' => 'msg-1'])]);
+
+    app(GmailService::class)->fetchFullMessage('token', 'msg-1');
+
+    Sleep::assertSlept(fn ($duration): bool => $duration->totalMilliseconds === 100.0, 1);
+});
+
+test('fetchMessages does not fetch messages the callback rejects', function () {
+    Sleep::fake();
+    Http::fake([
+        'gmail.googleapis.com/gmail/v1/users/me/profile' => Http::response(['historyId' => '1']),
+        'gmail.googleapis.com/gmail/v1/users/me/messages?*' => Http::response(['messages' => [
+            ['id' => 'known', 'threadId' => 't1'],
+            ['id' => 'new', 'threadId' => 't2'],
+        ]]),
+        'gmail.googleapis.com/gmail/v1/users/me/messages/new?*' => Http::response(['id' => 'new']),
+    ]);
+
+    $result = app(GmailService::class)->fetchMessages('token', 0, fn (string $id): bool => $id !== 'known');
+
+    expect(collect($result['messages'])->pluck('id')->all())->toBe(['new']);
+    Http::assertNotSent(fn ($request): bool => str_contains($request->url(), '/messages/known'));
 });

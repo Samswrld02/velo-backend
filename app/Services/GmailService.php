@@ -9,6 +9,7 @@ use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 
 class GmailService
 {
@@ -19,6 +20,12 @@ class GmailService
     private const REFRESH_BUFFER_MS = 300_000; // 5 minutes
 
     private const MAX_BODY_SIZE = 5_000_000; // 5MB safety limit
+
+    /**
+     * Pause before every full message fetch so a large backfill stays well under
+     * Gmail's per-user limit (~50 messages.get per second).
+     */
+    private const FETCH_DELAY_MS = 100;
 
     /**
      * Get a valid access token for the given inbox, refreshing if needed.
@@ -124,9 +131,10 @@ class GmailService
     /**
      * Fetch messages from Gmail API with pagination.
      *
+     * @param  (\Closure(string): bool)|null  $shouldFetch  return false to skip fetching a message id
      * @return array{messages: array<int, array<string, mixed>>, historyId: string|null}
      */
-    public function fetchMessages(string $accessToken, int $afterTimestampMs): array
+    public function fetchMessages(string $accessToken, int $afterTimestampMs, ?\Closure $shouldFetch = null): array
     {
         $afterSeconds = intdiv($afterTimestampMs, 1000);
         $messages = [];
@@ -160,6 +168,10 @@ class GmailService
             $messageIds = $data['messages'] ?? [];
 
             foreach ($messageIds as $messageRef) {
+                if ($shouldFetch !== null && ! $shouldFetch($messageRef['id'])) {
+                    continue;
+                }
+
                 $fullMessage = $this->fetchFullMessage($accessToken, $messageRef['id']);
                 if ($fullMessage) {
                     $messages[] = $fullMessage;
@@ -260,6 +272,8 @@ class GmailService
      */
     public function fetchFullMessage(string $accessToken, string $messageId): ?array
     {
+        Sleep::for(self::FETCH_DELAY_MS)->milliseconds();
+
         try {
             $response = Http::withToken($accessToken)
                 ->retry(3, 500, fn (\Throwable $e): bool => $e instanceof ConnectionException, throw: false)
