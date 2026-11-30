@@ -27,6 +27,7 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -298,7 +299,7 @@ class SyncGmailInboxJob implements ShouldQueue
         $isNewTicket = $ticket === null;
 
         if ($isNewTicket) {
-            $ticket = Ticket::create([
+            $ticket = DB::transaction(fn (): Ticket => Ticket::create([
                 'inbox_id' => $inbox->id,
                 'organization_id' => $inbox->organization_id,
                 'requester_id' => $contact->id,
@@ -312,7 +313,7 @@ class SyncGmailInboxJob implements ShouldQueue
                 'type' => TicketType::Question,
                 'gmail_thread_id' => $threadId,
                 'gmail_message_id' => $gmailMessageId,
-            ]);
+            ]));
 
             TicketUpdated::dispatch($ticket->id, $inbox->organization_id, 'created');
 
