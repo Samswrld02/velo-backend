@@ -374,6 +374,24 @@ test('does not consume a ticket number when creating the ticket fails', function
     expect($nextTicketNumber)->toBe(1);
 });
 
+test('stores a description larger than 64 KB on the ticket', function () {
+    $inbox = createGmailInbox();
+    $largeBody = '<p>'.str_repeat('a', 70_000).'</p>';
+    $msg = fakeGmailMessage([
+        'threadId' => 'large-body-thread',
+        'payload' => ['body' => ['data' => base64_encode($largeBody)]],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $ticket = Ticket::withoutGlobalScopes()->where('gmail_thread_id', 'large-body-thread')->first();
+
+    expect($ticket)->not->toBeNull();
+    expect(strlen($ticket->description))->toBeGreaterThan(65_535);
+});
+
 test('reuses existing ticket for same thread', function () {
     $org = Organization::factory()->create();
     $inbox = createGmailInbox($org);
