@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Models\Inbox;
+use Carbon\Carbon;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -148,6 +150,8 @@ class GmailService
             $response = Http::withToken($accessToken)
                 ->get(self::GMAIL_API_BASE.'/messages', $params);
 
+            $this->throwIfRateLimited($response);
+
             if (! $response->successful()) {
                 throw new \RuntimeException('Gmail berichten ophalen mislukt: '.$response->body());
             }
@@ -174,6 +178,8 @@ class GmailService
     private function fetchCurrentHistoryId(string $accessToken): ?string
     {
         $response = Http::withToken($accessToken)->get(self::GMAIL_API_BASE.'/profile');
+
+        $this->throwIfRateLimited($response);
 
         if (! $response->successful()) {
             throw new \RuntimeException('Gmail profiel ophalen mislukt: '.$response->body());
@@ -211,6 +217,8 @@ class GmailService
 
             $response = Http::withToken($accessToken)
                 ->get(self::GMAIL_API_BASE.'/history', $params);
+
+            $this->throwIfRateLimited($response);
 
             // 404/410 means the historyId is expired — caller should full-backfill
             if (in_array($response->status(), [404, 410], true)) {
@@ -265,6 +273,8 @@ class GmailService
 
             return null;
         }
+
+        $this->throwIfRateLimited($response);
 
         if (! $response->successful()) {
             Log::channel('gmail')->warning("Gmail bericht ophalen mislukt: {$messageId}", [
@@ -387,6 +397,8 @@ class GmailService
         $response = Http::withToken($accessToken)
             ->get(self::GMAIL_API_BASE."/messages/{$messageId}/attachments/{$attachmentId}");
 
+        $this->throwIfRateLimited($response);
+
         if (! $response->successful()) {
             Log::channel('gmail')->warning("Gmail bijlage ophalen mislukt: {$attachmentId}", [
                 'messageId' => $messageId,
@@ -403,6 +415,25 @@ class GmailService
     /**
      * Decode Gmail's URL-safe base64 encoding to UTF-8 string.
      */
+    /**
+     * Stop on a 429 instead of carrying on: every further call while Gmail is
+     * blocking the inbox pushes its "Retry after" further into the future.
+     *
+     * @throws GmailRateLimitedException
+     */
+    private function throwIfRateLimited(Response $response): void
+    {
+        if ($response->status() !== 429) {
+            return;
+        }
+
+        $retryAfter = preg_match('/Retry after (\S+Z)/', $response->body(), $matches)
+            ? Carbon::parse($matches[1])
+            : now()->addMinutes(15);
+
+        throw new GmailRateLimitedException($retryAfter);
+    }
+
     private function decodeBase64(string $data): string
     {
         return base64_decode(strtr($data, '-_', '+/'));
