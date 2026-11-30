@@ -19,10 +19,12 @@ use App\Models\Ticket;
 use App\Models\TicketMessage;
 use App\Models\TrelloEmailCommand;
 use App\Services\EmailBlockPatternService;
+use App\Services\GmailRateLimitedException;
 use App\Services\GmailService;
 use App\Services\SlaService;
 use App\Services\TrelloService;
 use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -37,6 +39,11 @@ use Illuminate\Support\Facades\Log;
 class SyncGmailInboxJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable;
+
+    /**
+     * How often a message that fails to process is tried before it is given up.
+     */
+    private const MAX_MESSAGE_ATTEMPTS = 3;
 
     public $timeout = 3600;
 
@@ -71,11 +78,17 @@ class SyncGmailInboxJob implements ShouldQueue
         ]);
 
         foreach ($inboxes as $inbox) {
+            if ($this->isRateLimited($inbox)) {
+                continue;
+            }
+
             try {
                 $count = $this->syncInbox($inbox, $gmailService, $blockPatternService, $slaService);
                 Log::channel('gmail')->info("Inbox {$inbox->id} ({$inbox->email_address}) sync voltooid", [
                     'processed' => $count,
                 ]);
+            } catch (GmailRateLimitedException $e) {
+                $this->pauseUntil($inbox, $e->retryAfter);
             } catch (\Throwable $e) {
                 Log::channel('gmail')->error("Gmail sync mislukt voor inbox {$inbox->id}", [
                     'exception' => $e::class,
@@ -83,6 +96,41 @@ class SyncGmailInboxJob implements ShouldQueue
                 ]);
             }
         }
+    }
+
+    /**
+     * A backfill only needs the full message when it isn't stored yet, or when its
+     * stored body still has unresolved cid: images that a refetch can fill in.
+     */
+    private function isNotImportedYet(string $gmailMessageId): bool
+    {
+        return ! TicketMessage::query()
+            ->where('gmail_message_id', $gmailMessageId)
+            ->where('body', 'not like', '%cid:%')
+            ->exists();
+    }
+
+    private function isRateLimited(Inbox $inbox): bool
+    {
+        $rateLimitedUntil = $inbox->gmail_credentials['rate_limited_until'] ?? null;
+
+        return $rateLimitedUntil !== null && Carbon::parse($rateLimitedUntil)->isFuture();
+    }
+
+    /**
+     * Remember Gmail's "Retry after" so the next runs leave this inbox alone:
+     * every call during the block would push the retry time further out.
+     */
+    private function pauseUntil(Inbox $inbox, CarbonInterface $retryAfter): void
+    {
+        $inbox->refresh();
+
+        $credentials = $inbox->gmail_credentials;
+        $credentials['rate_limited_until'] = $retryAfter->toIso8601String();
+        $inbox->gmail_credentials = $credentials;
+        $inbox->saveQuietly();
+
+        Log::channel('gmail')->error("Gmail rate limit voor inbox {$inbox->id}, gepauzeerd tot {$retryAfter->toIso8601String()}");
     }
 
     private function syncInbox(Inbox $inbox, GmailService $gmailService, EmailBlockPatternService $blockPatternService, SlaService $slaService): int
@@ -125,26 +173,127 @@ class SyncGmailInboxJob implements ShouldQueue
             }
         }
 
+        $processedCount = 0;
+        $failedMessageIds = [];
+
         if (! $usedIncremental) {
-            // Full 7-day backfill (initial sync or expired historyId)
+            // Full 7-day backfill (initial sync or expired historyId). Each page is
+            // processed as soon as it is fetched, so a 429 or timeout halfway keeps
+            // the earlier pages and the next run skips them.
             Log::channel('gmail')->info("Inbox {$inbox->id}: volledige backfill gestart (7 dagen)");
             $afterMs = now()->subDays(7)->getTimestampMs();
-            $result = $gmailService->fetchMessages($accessToken, $afterMs);
-            $messages = $result['messages'];
+            $result = $gmailService->fetchMessages(
+                $accessToken,
+                $afterMs,
+                $this->isNotImportedYet(...),
+                function (array $pageMessages) use (&$processedCount, &$failedMessageIds, $inbox, $accessToken, $gmailService, $blockPatternService, $slaService): void {
+                    $processedCount += $this->processMessages($pageMessages, $inbox, $accessToken, $gmailService, $blockPatternService, $slaService, $failedMessageIds);
+                },
+            );
+            $processedCount += $this->processMessages($result['messages'], $inbox, $accessToken, $gmailService, $blockPatternService, $slaService, $failedMessageIds);
             $newHistoryId = $result['historyId'];
+        } else {
+            Log::channel('gmail')->info("Inbox {$inbox->id}: incrementeel sync, ".count($messages).' berichten opgehaald');
+            $processedCount = $this->processMessages($messages, $inbox, $accessToken, $gmailService, $blockPatternService, $slaService, $failedMessageIds);
         }
 
-        $syncType = $usedIncremental ? 'incrementeel' : 'backfill';
-        Log::channel('gmail')->info("Inbox {$inbox->id}: {$syncType} sync, ".count($messages).' berichten opgehaald');
+        $retryMessageIds = $this->retryFailedMessages($inbox, $accessToken, $gmailService, $blockPatternService, $slaService, $processedCount);
 
+        foreach ($failedMessageIds as $failedMessageId) {
+            $retryMessageIds[$failedMessageId] ??= 1;
+        }
+
+        // history_id always moves forward, so the next run is incremental instead of
+        // another backfill; failed messages are retried by id instead.
+        // Use Eloquent save() so the encrypted:array cast encrypts gmail_credentials properly.
+        $inbox->last_synced_at = now();
+        $freshCredentials = $inbox->gmail_credentials;
+        unset($freshCredentials['rate_limited_until'], $freshCredentials['retry_message_ids']);
+        if ($newHistoryId) {
+            $freshCredentials['history_id'] = $newHistoryId;
+        }
+        if ($retryMessageIds !== []) {
+            $freshCredentials['retry_message_ids'] = $retryMessageIds;
+        }
+        $inbox->gmail_credentials = $freshCredentials;
+
+        $inbox->saveQuietly();
+
+        return $processedCount;
+    }
+
+    /**
+     * Try the messages that failed in earlier runs once more. A message that keeps
+     * failing is given up after MAX_MESSAGE_ATTEMPTS, so it can't be retried forever.
+     *
+     * @return array<string, int> message id => attempts so far, for the messages still to retry
+     *
+     * @throws GmailRateLimitedException
+     */
+    private function retryFailedMessages(
+        Inbox $inbox,
+        string $accessToken,
+        GmailService $gmailService,
+        EmailBlockPatternService $blockPatternService,
+        SlaService $slaService,
+        int &$processedCount,
+    ): array {
+        $stillFailing = [];
+
+        foreach ($inbox->gmail_credentials['retry_message_ids'] ?? [] as $messageId => $attempts) {
+            $messageId = (string) $messageId;
+            $failed = [];
+            $message = $gmailService->fetchFullMessage($accessToken, $messageId);
+
+            if ($message === null) {
+                $failed[] = $messageId;
+            } else {
+                $processedCount += $this->processMessages([$message], $inbox, $accessToken, $gmailService, $blockPatternService, $slaService, $failed);
+            }
+
+            if ($failed === []) {
+                continue;
+            }
+
+            if ($attempts + 1 >= self::MAX_MESSAGE_ATTEMPTS) {
+                Log::channel('gmail')->error('Gmail bericht opgegeven na '.self::MAX_MESSAGE_ATTEMPTS.' pogingen', [
+                    'message_id' => $messageId,
+                    'inbox_id' => $inbox->id,
+                ]);
+
+                continue;
+            }
+
+            $stillFailing[$messageId] = $attempts + 1;
+        }
+
+        return $stillFailing;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $messages
+     * @param  array<int, string>  $failedMessageIds  Gmail id of each message that failed, appended to
+     *
+     * @throws GmailRateLimitedException
+     */
+    private function processMessages(
+        array $messages,
+        Inbox $inbox,
+        string $accessToken,
+        GmailService $gmailService,
+        EmailBlockPatternService $blockPatternService,
+        SlaService $slaService,
+        array &$failedMessageIds,
+    ): int {
         $processedCount = 0;
-        $failedTimestamps = [];
 
         foreach ($messages as $message) {
             try {
                 if ($this->processMessage($message, $inbox, $accessToken, $gmailService, $blockPatternService, $slaService)) {
                     $processedCount++;
                 }
+            } catch (GmailRateLimitedException $e) {
+                throw $e;
             } catch (\Throwable $e) {
                 $summary = $this->extractMessageSummary($message);
                 Log::channel('gmail')->error('Gmail bericht verwerking mislukt', [
@@ -155,42 +304,9 @@ class SyncGmailInboxJob implements ShouldQueue
                     'error' => $e->getMessage(),
                 ]);
 
-                // Track the internalDate of failed messages so we can regress last_synced_at
-                $internalDateMs = (int) ($message['internalDate'] ?? 0);
-                if ($internalDateMs > 0) {
-                    $failedTimestamps[] = Carbon::createFromTimestampMs($internalDateMs);
-                }
+                $failedMessageIds[] = $message['id'];
             }
         }
-
-        // Determine new last_synced_at: if any messages failed, regress to
-        // min(failed internalDate) - 1 second so we retry them next run.
-        // Floor at 24 hours ago to prevent unbounded regression.
-        if (! empty($failedTimestamps)) {
-            $minFailed = collect($failedTimestamps)->min();
-            $regressTo = $minFailed->subSecond();
-            $floor = now()->subHours(24);
-            $newSyncedAt = $regressTo->greaterThan($floor) ? $regressTo : $floor;
-
-            Log::channel('gmail')->warning('SyncGmailInboxJob: regressing last_synced_at due to failed messages', [
-                'inbox_id' => $inbox->id,
-                'failed_count' => count($failedTimestamps),
-                'regressed_to' => $newSyncedAt->toIso8601String(),
-            ]);
-        } else {
-            $newSyncedAt = now();
-        }
-
-        // Persist history_id only when zero message failures occurred.
-        // Use Eloquent save() so the encrypted:array cast encrypts gmail_credentials properly.
-        $inbox->last_synced_at = $newSyncedAt;
-        if (empty($failedTimestamps) && $newHistoryId) {
-            $freshCredentials = $inbox->gmail_credentials;
-            $freshCredentials['history_id'] = $newHistoryId;
-            $inbox->gmail_credentials = $freshCredentials;
-        }
-
-        $inbox->saveQuietly();
 
         return $processedCount;
     }

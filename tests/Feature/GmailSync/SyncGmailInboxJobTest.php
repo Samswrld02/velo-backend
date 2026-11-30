@@ -16,6 +16,7 @@ use App\Models\Organization;
 use App\Models\Ticket;
 use App\Models\TicketMessage;
 use App\Services\EmailBlockPatternService;
+use App\Services\GmailRateLimitedException;
 use App\Services\GmailService;
 use App\Services\SlaService;
 use GuzzleHttp\Promise\PromiseInterface;
@@ -144,9 +145,15 @@ function createGmailInbox(?Organization $org = null): Inbox
     ]);
 }
 
+function runSync(Inbox $inbox): void
+{
+    (new SyncGmailInboxJob($inbox->id))->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+}
+
 beforeEach(function () {
     Queue::fake([ExecuteAutomationRulesJob::class, SendDiscordLogJob::class]);
     Event::fake([TicketUpdated::class, MessageCreated::class]);
+    Sleep::fake();
 });
 
 // --- Inbox Selection ---
@@ -870,72 +877,214 @@ test('inherits contact priority for new tickets', function () {
 
 // --- last_synced_at Regression ---
 
-test('regresses last_synced_at to failed message timestamp minus one second on failure', function () {
-    $org = Organization::factory()->create();
-    $inbox = createGmailInbox($org);
-
-    $failedMessageTime = now()->subHours(2)->startOfSecond();
-
-    // Message with valid From header — will fail on extractMessageBody
-    $failingMsg = fakeGmailMessage([
-        'id' => 'failing-msg',
-        'threadId' => 'failing-thread',
-        'internalDate' => (string) $failedMessageTime->getTimestampMs(),
-        'payload' => [
-            'headers' => [
-                ['name' => 'From', 'value' => 'sender@example.com'],
-                ['name' => 'Subject', 'value' => 'Bad message'],
-            ],
-            'mimeType' => 'text/html',
-            'body' => ['data' => base64_encode('<p>Content</p>')],
-        ],
-    ]);
-
+function failingGmailServiceMock(array $fetchedMessages, string $historyId = '600001'): GmailService
+{
     $gmailService = Mockery::mock(GmailService::class);
     $gmailService->shouldReceive('refreshTokenIfNeeded')->andReturn('test-token');
-    $gmailService->shouldReceive('fetchMessages')->andReturn(['messages' => [$failingMsg], 'historyId' => '12345']);
-    $gmailService->shouldReceive('extractMessageBody')->andThrow(new RuntimeException('API error'));
+    $gmailService->shouldReceive('fetchMessages')->andReturn(['messages' => $fetchedMessages, 'historyId' => $historyId]);
+    $gmailService->shouldReceive('fetchHistory')->andReturn(['messageIds' => [], 'historyId' => $historyId]);
+    $gmailService->shouldReceive('extractMessageBody')->andThrow(new RuntimeException('Processing error'));
 
-    (new SyncGmailInboxJob($inbox->id))->handle($gmailService, app(EmailBlockPatternService::class), app(SlaService::class));
+    return $gmailService;
+}
 
-    $inbox->refresh();
-    // last_synced_at should be regressed to failedMessageTime - 1 second
-    expect($inbox->last_synced_at->getTimestamp())->toBe($failedMessageTime->copy()->subSecond()->getTimestamp());
+// --- Failed messages ---
+
+test('persists history_id even when a message fails and remembers the message for a retry', function () {
+    $inbox = createGmailInbox();
+    $failingMsg = fakeGmailMessage(['id' => 'fail-hist-msg']);
+
+    (new SyncGmailInboxJob($inbox->id))->handle(failingGmailServiceMock([$failingMsg]), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    $credentials = $inbox->refresh()->gmail_credentials;
+    expect($credentials['history_id'])->toBe('600001');
+    expect($credentials['retry_message_ids'])->toBe(['fail-hist-msg' => 1]);
 });
 
-test('floors last_synced_at regression at 24 hours ago', function () {
-    $org = Organization::factory()->create();
-    $inbox = createGmailInbox($org);
+test('sets last_synced_at to now even when a message fails', function () {
+    $this->freezeTime();
+    $inbox = createGmailInbox();
 
-    // Message from 3 days ago — regression should be floored at 24h
-    $oldMessageTime = now()->subDays(3)->startOfSecond();
+    (new SyncGmailInboxJob($inbox->id))->handle(failingGmailServiceMock([fakeGmailMessage()]), app(EmailBlockPatternService::class), app(SlaService::class));
 
-    $failingMsg = fakeGmailMessage([
-        'id' => 'old-failing-msg',
-        'threadId' => 'old-failing-thread',
-        'internalDate' => (string) $oldMessageTime->getTimestampMs(),
-        'payload' => [
-            'headers' => [
-                ['name' => 'From', 'value' => 'sender@example.com'],
-                ['name' => 'Subject', 'value' => 'Old message'],
-            ],
-            'mimeType' => 'text/html',
-            'body' => ['data' => base64_encode('<p>Content</p>')],
-        ],
+    expect($inbox->refresh()->last_synced_at->getTimestamp())->toBe(now()->getTimestamp());
+});
+
+test('retries a failed message on the next run and forgets it once it succeeds', function () {
+    $inbox = createGmailInboxWithHistoryId();
+    $msg = fakeGmailMessage(['id' => 'retry-msg', 'threadId' => 'retry-thread']);
+    $inbox->update(['gmail_credentials' => [...$inbox->gmail_credentials, 'retry_message_ids' => ['retry-msg' => 1]]]);
+    Http::fake([
+        ...fakeGmailHistoryApiResponse([]),
+        'gmail.googleapis.com/gmail/v1/users/me/messages/retry-msg?*' => Http::response($msg),
     ]);
 
-    $gmailService = Mockery::mock(GmailService::class);
-    $gmailService->shouldReceive('refreshTokenIfNeeded')->andReturn('test-token');
-    $gmailService->shouldReceive('fetchMessages')->andReturn(['messages' => [$failingMsg], 'historyId' => '12345']);
-    $gmailService->shouldReceive('extractMessageBody')->andThrow(new RuntimeException('API error'));
+    runSync($inbox);
+
+    expect(Ticket::withoutGlobalScopes()->where('gmail_thread_id', 'retry-thread')->exists())->toBeTrue();
+    expect($inbox->refresh()->gmail_credentials)->not->toHaveKey('retry_message_ids');
+});
+
+test('counts another attempt when a retried message fails again', function () {
+    $inbox = createGmailInboxWithHistoryId();
+    $inbox->update(['gmail_credentials' => [...$inbox->gmail_credentials, 'retry_message_ids' => ['retry-msg' => 1]]]);
+    $gmailService = failingGmailServiceMock([]);
+    $gmailService->shouldReceive('fetchFullMessage')->with('test-token', 'retry-msg')->andReturn(fakeGmailMessage(['id' => 'retry-msg']));
 
     (new SyncGmailInboxJob($inbox->id))->handle($gmailService, app(EmailBlockPatternService::class), app(SlaService::class));
 
-    $inbox->refresh();
-    // Should be floored at ~24h ago, not 3 days ago
-    $floor = now()->subHours(24);
-    expect($inbox->last_synced_at->getTimestamp())->toBeGreaterThanOrEqual($floor->getTimestamp() - 2);
-    expect($inbox->last_synced_at->getTimestamp())->toBeLessThanOrEqual(now()->getTimestamp());
+    expect($inbox->refresh()->gmail_credentials['retry_message_ids'])->toBe(['retry-msg' => 2]);
+});
+
+test('gives up on a failed message after three attempts', function () {
+    $inbox = createGmailInboxWithHistoryId();
+    $inbox->update(['gmail_credentials' => [...$inbox->gmail_credentials, 'retry_message_ids' => ['retry-msg' => 2]]]);
+    $gmailService = failingGmailServiceMock([]);
+    $gmailService->shouldReceive('fetchFullMessage')->with('test-token', 'retry-msg')->andReturn(fakeGmailMessage(['id' => 'retry-msg']));
+
+    (new SyncGmailInboxJob($inbox->id))->handle($gmailService, app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect($inbox->refresh()->gmail_credentials)->not->toHaveKey('retry_message_ids');
+});
+
+test('counts an attempt when a retried message cannot be fetched', function () {
+    $inbox = createGmailInboxWithHistoryId();
+    $inbox->update(['gmail_credentials' => [...$inbox->gmail_credentials, 'retry_message_ids' => ['gone-msg' => 1]]]);
+    Http::fake([
+        ...fakeGmailHistoryApiResponse([]),
+        'gmail.googleapis.com/gmail/v1/users/me/messages/gone-msg?*' => Http::response([], 404),
+    ]);
+
+    runSync($inbox);
+
+    expect($inbox->refresh()->gmail_credentials['retry_message_ids'])->toBe(['gone-msg' => 2]);
+});
+
+// --- Rate limiting ---
+
+test('stores rate_limited_until and stops the inbox run on a 429', function () {
+    $inbox = createGmailInbox();
+    Http::fake(['gmail.googleapis.com/*' => Http::response(
+        ['error' => ['code' => 429, 'message' => 'User-rate limit exceeded.  Retry after 2030-01-01T10:00:00.000Z']], 429
+    )]);
+
+    runSync($inbox);
+
+    expect($inbox->refresh()->gmail_credentials['rate_limited_until'])->toBe('2030-01-01T10:00:00+00:00');
+});
+
+test('skips an inbox while rate_limited_until is in the future', function () {
+    $inbox = createGmailInbox();
+    $inbox->update(['gmail_credentials' => [...$inbox->gmail_credentials, 'rate_limited_until' => now()->addMinutes(10)->toIso8601String()]]);
+    Http::fake();
+
+    runSync($inbox);
+
+    Http::assertNothingSent();
+});
+
+test('syncs again and clears rate_limited_until once it has passed', function () {
+    $inbox = createGmailInbox();
+    $inbox->update(['gmail_credentials' => [...$inbox->gmail_credentials, 'rate_limited_until' => now()->subMinute()->toIso8601String()]]);
+    Http::fake(fakeGmailApiResponses([fakeGmailMessage()]));
+
+    runSync($inbox);
+
+    expect($inbox->refresh()->gmail_credentials)->not->toHaveKey('rate_limited_until');
+    expect(Ticket::withoutGlobalScopes()->where('inbox_id', $inbox->id)->count())->toBe(1);
+});
+
+test('a 429 on a single message aborts the run without creating tickets', function () {
+    $inbox = createGmailInbox();
+    $okMessage = fakeGmailMessage();
+    $limitedMessage = fakeGmailMessage();
+    Http::fake([
+        ...fakeGmailApiResponses([$okMessage]),
+        "gmail.googleapis.com/gmail/v1/users/me/messages/{$limitedMessage['id']}?*" => Http::response(['error' => ['code' => 429]], 429),
+        'gmail.googleapis.com/gmail/v1/users/me/messages?*' => Http::response(['messages' => [
+            ['id' => $okMessage['id'], 'threadId' => $okMessage['threadId']],
+            ['id' => $limitedMessage['id'], 'threadId' => $limitedMessage['threadId']],
+        ]]),
+    ]);
+
+    runSync($inbox);
+
+    expect(Ticket::withoutGlobalScopes()->where('inbox_id', $inbox->id)->count())->toBe(0);
+    expect($inbox->refresh()->gmail_credentials)->toHaveKey('rate_limited_until');
+});
+
+test('a 429 on a later backfill page keeps the tickets from earlier pages', function () {
+    $inbox = createGmailInbox();
+    $firstPageMessage = fakeGmailMessage();
+    $secondPageMessage = fakeGmailMessage();
+    Http::fake([
+        'gmail.googleapis.com/gmail/v1/users/me/profile' => Http::response(['historyId' => '800001']),
+        'gmail.googleapis.com/gmail/v1/users/me/messages?*pageToken=page-2*' => Http::response(['messages' => [
+            ['id' => $secondPageMessage['id'], 'threadId' => $secondPageMessage['threadId']],
+        ]]),
+        'gmail.googleapis.com/gmail/v1/users/me/messages?*' => Http::response([
+            'messages' => [['id' => $firstPageMessage['id'], 'threadId' => $firstPageMessage['threadId']]],
+            'nextPageToken' => 'page-2',
+        ]),
+        "gmail.googleapis.com/gmail/v1/users/me/messages/{$firstPageMessage['id']}?*" => Http::response($firstPageMessage),
+        "gmail.googleapis.com/gmail/v1/users/me/messages/{$secondPageMessage['id']}?*" => Http::response(['error' => ['code' => 429]], 429),
+    ]);
+
+    runSync($inbox);
+
+    expect(Ticket::withoutGlobalScopes()->where('gmail_thread_id', $firstPageMessage['threadId'])->exists())->toBeTrue();
+    expect($inbox->refresh()->gmail_credentials)->toHaveKey('rate_limited_until');
+    expect($inbox->gmail_credentials)->not->toHaveKey('history_id');
+});
+
+test('a 429 while processing a message is not treated as a failed message', function () {
+    $inbox = createGmailInbox();
+    $message = fakeGmailMessage();
+
+    $gmailService = Mockery::mock(GmailService::class);
+    $gmailService->shouldReceive('refreshTokenIfNeeded')->andReturn('test-token');
+    $gmailService->shouldReceive('fetchMessages')->andReturn(['messages' => [$message], 'historyId' => '700001']);
+    $gmailService->shouldReceive('extractMessageBody')->andThrow(new GmailRateLimitedException(now()->addMinutes(15)));
+
+    (new SyncGmailInboxJob($inbox->id))->handle($gmailService, app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect($inbox->refresh()->gmail_credentials)->toHaveKey('rate_limited_until');
+});
+
+test('a rate limited inbox does not stop other inboxes from syncing', function () {
+    $limitedInbox = createGmailInbox();
+    $limitedInbox->update(['gmail_credentials' => [...$limitedInbox->gmail_credentials, 'rate_limited_until' => now()->addMinutes(10)->toIso8601String()]]);
+    $otherInbox = createGmailInbox();
+    Http::fake(fakeGmailApiResponses([fakeGmailMessage()]));
+
+    (new SyncGmailInboxJob)->handle(app(GmailService::class), app(EmailBlockPatternService::class), app(SlaService::class));
+
+    expect(Ticket::withoutGlobalScopes()->where('inbox_id', $otherInbox->id)->count())->toBe(1);
+    expect(Ticket::withoutGlobalScopes()->where('inbox_id', $limitedInbox->id)->count())->toBe(0);
+});
+
+// --- Backfill throttling ---
+
+test('backfill does not refetch a message that is already imported', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage();
+    TicketMessage::factory()->create(['gmail_message_id' => $msg['id'], 'body' => '<p>Al geimporteerd</p>']);
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    runSync($inbox);
+
+    Http::assertNotSent(fn ($request): bool => str_contains($request->url(), "/messages/{$msg['id']}"));
+});
+
+test('backfill still refetches an imported message whose body has cid references', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage();
+    TicketMessage::factory()->create(['gmail_message_id' => $msg['id'], 'body' => '<img src="cid:image001@domain">']);
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    runSync($inbox);
+
+    Http::assertSent(fn ($request): bool => str_contains($request->url(), "/messages/{$msg['id']}"));
 });
 
 // --- failed() Safety Net ---
@@ -1104,28 +1253,6 @@ test('persists history_id in credentials after clean run', function () {
     $inbox->refresh();
     $credentials = $inbox->gmail_credentials;
     expect($credentials['history_id'])->toBe('500001');
-});
-
-test('does NOT persist history_id when message processing fails', function () {
-    $org = Organization::factory()->create();
-    $inbox = createGmailInbox($org);
-
-    $failingMsg = fakeGmailMessage([
-        'id' => 'fail-hist-msg',
-        'threadId' => 'fail-hist-thread',
-        'internalDate' => (string) now()->subHour()->getTimestampMs(),
-    ]);
-
-    $gmailService = Mockery::mock(GmailService::class);
-    $gmailService->shouldReceive('refreshTokenIfNeeded')->andReturn('test-token');
-    $gmailService->shouldReceive('fetchMessages')->andReturn(['messages' => [$failingMsg], 'historyId' => '600001']);
-    $gmailService->shouldReceive('extractMessageBody')->andThrow(new RuntimeException('Processing error'));
-
-    (new SyncGmailInboxJob($inbox->id))->handle($gmailService, app(EmailBlockPatternService::class), app(SlaService::class));
-
-    $inbox->refresh();
-    $credentials = $inbox->gmail_credentials;
-    expect($credentials)->not->toHaveKey('history_id');
 });
 
 test('updates history_id after successful incremental sync', function () {

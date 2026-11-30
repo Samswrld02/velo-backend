@@ -3,10 +3,13 @@
 namespace App\Services;
 
 use App\Models\Inbox;
+use Carbon\Carbon;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Sleep;
 
 class GmailService
 {
@@ -17,6 +20,12 @@ class GmailService
     private const REFRESH_BUFFER_MS = 300_000; // 5 minutes
 
     private const MAX_BODY_SIZE = 5_000_000; // 5MB safety limit
+
+    /**
+     * Pause before every full message fetch so a large backfill stays well under
+     * Gmail's per-user limit (~50 messages.get per second).
+     */
+    private const FETCH_DELAY_MS = 100;
 
     /**
      * Get a valid access token for the given inbox, refreshing if needed.
@@ -122,9 +131,13 @@ class GmailService
     /**
      * Fetch messages from Gmail API with pagination.
      *
+     * @param  (\Closure(string): bool)|null  $shouldFetch  return false to skip fetching a message id
+     * @param  (\Closure(array<int, array<string, mixed>>): void)|null  $onPage  receives each page of fetched messages
+     *                                                                           as soon as it is complete; those messages are
+     *                                                                           then left out of the returned list
      * @return array{messages: array<int, array<string, mixed>>, historyId: string|null}
      */
-    public function fetchMessages(string $accessToken, int $afterTimestampMs): array
+    public function fetchMessages(string $accessToken, int $afterTimestampMs, ?\Closure $shouldFetch = null, ?\Closure $onPage = null): array
     {
         $afterSeconds = intdiv($afterTimestampMs, 1000);
         $messages = [];
@@ -148,6 +161,8 @@ class GmailService
             $response = Http::withToken($accessToken)
                 ->get(self::GMAIL_API_BASE.'/messages', $params);
 
+            $this->throwIfRateLimited($response);
+
             if (! $response->successful()) {
                 throw new \RuntimeException('Gmail berichten ophalen mislukt: '.$response->body());
             }
@@ -155,11 +170,23 @@ class GmailService
             $data = $response->json();
             $messageIds = $data['messages'] ?? [];
 
+            $pageMessages = [];
+
             foreach ($messageIds as $messageRef) {
+                if ($shouldFetch !== null && ! $shouldFetch($messageRef['id'])) {
+                    continue;
+                }
+
                 $fullMessage = $this->fetchFullMessage($accessToken, $messageRef['id']);
                 if ($fullMessage) {
-                    $messages[] = $fullMessage;
+                    $pageMessages[] = $fullMessage;
                 }
+            }
+
+            if ($onPage !== null) {
+                $onPage($pageMessages);
+            } else {
+                array_push($messages, ...$pageMessages);
             }
 
             $pageToken = $data['nextPageToken'] ?? null;
@@ -174,6 +201,8 @@ class GmailService
     private function fetchCurrentHistoryId(string $accessToken): ?string
     {
         $response = Http::withToken($accessToken)->get(self::GMAIL_API_BASE.'/profile');
+
+        $this->throwIfRateLimited($response);
 
         if (! $response->successful()) {
             throw new \RuntimeException('Gmail profiel ophalen mislukt: '.$response->body());
@@ -211,6 +240,8 @@ class GmailService
 
             $response = Http::withToken($accessToken)
                 ->get(self::GMAIL_API_BASE.'/history', $params);
+
+            $this->throwIfRateLimited($response);
 
             // 404/410 means the historyId is expired — caller should full-backfill
             if (in_array($response->status(), [404, 410], true)) {
@@ -252,6 +283,8 @@ class GmailService
      */
     public function fetchFullMessage(string $accessToken, string $messageId): ?array
     {
+        Sleep::for(self::FETCH_DELAY_MS)->milliseconds();
+
         try {
             $response = Http::withToken($accessToken)
                 ->retry(3, 500, fn (\Throwable $e): bool => $e instanceof ConnectionException, throw: false)
@@ -265,6 +298,8 @@ class GmailService
 
             return null;
         }
+
+        $this->throwIfRateLimited($response);
 
         if (! $response->successful()) {
             Log::channel('gmail')->warning("Gmail bericht ophalen mislukt: {$messageId}", [
@@ -387,6 +422,8 @@ class GmailService
         $response = Http::withToken($accessToken)
             ->get(self::GMAIL_API_BASE."/messages/{$messageId}/attachments/{$attachmentId}");
 
+        $this->throwIfRateLimited($response);
+
         if (! $response->successful()) {
             Log::channel('gmail')->warning("Gmail bijlage ophalen mislukt: {$attachmentId}", [
                 'messageId' => $messageId,
@@ -403,6 +440,25 @@ class GmailService
     /**
      * Decode Gmail's URL-safe base64 encoding to UTF-8 string.
      */
+    /**
+     * Stop on a 429 instead of carrying on: every further call while Gmail is
+     * blocking the inbox pushes its "Retry after" further into the future.
+     *
+     * @throws GmailRateLimitedException
+     */
+    private function throwIfRateLimited(Response $response): void
+    {
+        if ($response->status() !== 429) {
+            return;
+        }
+
+        $retryAfter = preg_match('/Retry after (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)/', $response->body(), $matches)
+            ? Carbon::parse($matches[1])
+            : now()->addMinutes(15);
+
+        throw new GmailRateLimitedException($retryAfter);
+    }
+
     private function decodeBase64(string $data): string
     {
         return base64_decode(strtr($data, '-_', '+/'));
