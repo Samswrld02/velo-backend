@@ -435,6 +435,62 @@ test('reuses existing ticket for same thread', function () {
     expect(TicketMessage::where('ticket_id', $ticket->id)->count())->toBe(1);
 });
 
+test('stores only the new text of a reply to an existing ticket, without the quoted thread', function () {
+    $org = Organization::factory()->create();
+    $inbox = createGmailInbox($org);
+    $contact = Contact::factory()->create([
+        'organization_id' => $org->id,
+        'email' => 'jan@example.com',
+    ]);
+
+    $ticket = Ticket::factory()->create([
+        'inbox_id' => $inbox->id,
+        'organization_id' => $org->id,
+        'requester_id' => $contact->id,
+        'gmail_thread_id' => 'existing-thread',
+    ]);
+
+    $msg = fakeGmailMessage([
+        'id' => 'reply-msg-id',
+        'threadId' => 'existing-thread',
+        'payload' => [
+            'headers' => [
+                ['name' => 'From', 'value' => 'jan@example.com'],
+                ['name' => 'Subject', 'value' => 'Re: Test onderwerp'],
+            ],
+            'mimeType' => 'text/html',
+            'body' => ['data' => base64_encode('<div>Bedankt, het werkt nu!</div><div class="gmail_quote"><div class="gmail_attr">Op ma 1 dec 2026 schreef Support:</div><blockquote class="gmail_quote">Onze vorige reactie</blockquote></div>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    runSync($inbox);
+
+    $ticketMessage = TicketMessage::where('gmail_message_id', 'reply-msg-id')->first();
+    expect($ticketMessage->ticket_id)->toBe($ticket->id)
+        ->and($ticketMessage->body)->toContain('Bedankt, het werkt nu!')
+        ->and($ticketMessage->body)->not->toContain('Onze vorige reactie');
+});
+
+test('keeps the quoted content of the first message of a new ticket', function () {
+    $inbox = createGmailInbox();
+    $msg = fakeGmailMessage([
+        'id' => 'forwarded-msg-id',
+        'payload' => [
+            'body' => ['data' => base64_encode('<div>Zie hieronder</div><div class="gmail_quote">---------- Forwarded message ---------<br>Het doorgestuurde probleem</div>')],
+        ],
+    ]);
+
+    Http::fake(fakeGmailApiResponses([$msg]));
+
+    runSync($inbox);
+
+    $ticketMessage = TicketMessage::where('gmail_message_id', 'forwarded-msg-id')->first();
+    expect($ticketMessage->body)->toContain('Het doorgestuurde probleem')
+        ->and($ticketMessage->ticket->description)->toContain('Het doorgestuurde probleem');
+});
+
 // --- Message Creation ---
 
 test('creates TicketMessage with correct fields', function () {
