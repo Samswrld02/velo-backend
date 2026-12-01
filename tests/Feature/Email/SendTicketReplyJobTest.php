@@ -417,6 +417,38 @@ it('resets send_attempted_at when provider throws so retry can proceed', functio
     expect($this->message->fresh()->send_attempted_at)->toBeNull();
 });
 
+it('leaves send_attempted_at empty when building the mail fails so a retry still sends it', function (): void {
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $this->contact->id,
+        'body' => '<p>Eerste vraag.</p>',
+        'created_at' => now()->subHours(2),
+    ]);
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $this->contact->id,
+        'body' => '<p>Tweede vraag.</p>',
+        'created_at' => now()->subHour(),
+    ]);
+
+    $gmailService = Mockery::mock(GmailService::class);
+    $gmailService->shouldReceive('stripQuotedThread')->andThrow(new RuntimeException('Opbouwen mislukt'));
+
+    expect(fn () => (new SendTicketReplyJob($this->message->id, $this->organization->id))->handle(
+        $gmailService,
+        app(PostmarkService::class),
+        app(TemplateVariableService::class),
+    ))->toThrow(RuntimeException::class);
+
+    expect($this->message->fresh()->send_attempted_at)->toBeNull();
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(fn ($request) => str_contains($request->url(), 'postmarkapp.com'));
+});
+
 it('sets send_attempted_at before sending and keeps it after success', function (): void {
     $postmarkService = Mockery::mock(PostmarkService::class);
     $postmarkService->shouldReceive('sendEmail')

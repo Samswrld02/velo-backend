@@ -62,31 +62,6 @@ class SendTicketReplyJob implements ShouldQueue
             return;
         }
 
-        // Atomic check-and-mark: prevent duplicate sends on job retry
-        $shouldProceed = DB::transaction(function () use ($message): bool {
-            /** @var TicketMessage|null $locked */
-            $locked = TicketMessage::query()
-                ->where('id', $message->id)
-                ->lockForUpdate()
-                ->first();
-
-            if ($locked === null) {
-                return false;
-            }
-
-            if ($locked->gmail_message_id !== null || $locked->send_attempted_at !== null) {
-                return false;
-            }
-
-            $locked->update(['send_attempted_at' => now()]);
-
-            return true;
-        });
-
-        if (! $shouldProceed) {
-            return;
-        }
-
         $variables = [
             'ticket_number' => '#'.$ticket->ticket_number,
             'subject' => $ticket->subject ?? '',
@@ -122,6 +97,31 @@ class SendTicketReplyJob implements ShouldQueue
             ->whereNotNull('rfc_message_id')
             ->latest('created_at')
             ->value('rfc_message_id');
+
+        // Atomic check-and-mark: prevent duplicate sends on job retry
+        $shouldProceed = DB::transaction(function () use ($message): bool {
+            /** @var TicketMessage|null $locked */
+            $locked = TicketMessage::query()
+                ->where('id', $message->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($locked === null) {
+                return false;
+            }
+
+            if ($locked->gmail_message_id !== null || $locked->send_attempted_at !== null) {
+                return false;
+            }
+
+            $locked->update(['send_attempted_at' => now()]);
+
+            return true;
+        });
+
+        if (! $shouldProceed) {
+            return;
+        }
 
         $providerMessageId = null;
 
