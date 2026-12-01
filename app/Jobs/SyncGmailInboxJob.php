@@ -414,6 +414,10 @@ class SyncGmailInboxJob implements ShouldQueue
 
         $isNewTicket = $ticket === null;
 
+        if (! $isNewTicket) {
+            $body = $gmailService->stripQuotedThread($body);
+        }
+
         if ($isNewTicket) {
             $ticket = DB::transaction(fn (): Ticket => Ticket::create([
                 'inbox_id' => $inbox->id,

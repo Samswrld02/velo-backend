@@ -27,6 +27,11 @@ class SendTicketReplyJob implements ShouldQueue
     /** @var int[] */
     public array $backoff = [30, 60];
 
+    /**
+     * Keeps a long thread's quote well under Gmail's message size limit.
+     */
+    private const MAX_QUOTED_MESSAGES = 25;
+
     public function __construct(
         public readonly string $messageId,
         public readonly string $organizationId,
@@ -57,31 +62,6 @@ class SendTicketReplyJob implements ShouldQueue
             return;
         }
 
-        // Atomic check-and-mark: prevent duplicate sends on job retry
-        $shouldProceed = DB::transaction(function () use ($message): bool {
-            /** @var TicketMessage|null $locked */
-            $locked = TicketMessage::query()
-                ->where('id', $message->id)
-                ->lockForUpdate()
-                ->first();
-
-            if ($locked === null) {
-                return false;
-            }
-
-            if ($locked->gmail_message_id !== null || $locked->send_attempted_at !== null) {
-                return false;
-            }
-
-            $locked->update(['send_attempted_at' => now()]);
-
-            return true;
-        });
-
-        if (! $shouldProceed) {
-            return;
-        }
-
         $variables = [
             'ticket_number' => '#'.$ticket->ticket_number,
             'subject' => $ticket->subject ?? '',
@@ -106,41 +86,7 @@ class SendTicketReplyJob implements ShouldQueue
             }
         }
 
-        // Append quoted previous message for mail conversation continuity.
-        // Prefer the explicitly linked parent; fall back to the most recent
-        // preceding message in the thread (may be null for the first reply).
-        // Internal notes are for colleagues only and must never be quoted.
-        $linkedParent = $message->inReplyTo?->visibility === MessageVisibility::Public
-            ? $message->inReplyTo
-            : null;
-
-        $parentMessage = $linkedParent
-            ?? TicketMessage::withoutGlobalScopes()
-                ->where('ticket_id', $ticket->id)
-                ->where('id', '!=', $message->id)
-                ->where('visibility', MessageVisibility::Public)
-                ->whereNotNull('body')
-                ->where('body', '!=', '')
-                ->latest('created_at')
-                ->first();
-
-        if ($parentMessage && $parentMessage->body) {
-            $parentDate = $parentMessage->created_at?->format('D, d M Y') ?? '';
-            $parentAuthor = $parentMessage->author_type === MessageAuthorType::Contact
-                ? ($parentMessage->authorContact?->name ?? $parentMessage->authorUser?->name ?? 'Onbekend')
-                : ($parentMessage->authorUser?->name ?? 'Onbekend');
-
-            $label = htmlspecialchars("Op {$parentDate} schreef {$parentAuthor}:", ENT_QUOTES | ENT_HTML5);
-
-            $quotedHtml = <<<HTML
-                <div class="velo-mail-quote" style="margin-top:1em;padding-left:1ex;border-left:2px solid #ccc">
-                    <p style="color:#555;font-size:.85em;margin:0 0 .5em">{$label}</p>
-                    <blockquote style="margin:0;padding:0">{$parentMessage->body}</blockquote>
-                </div>
-                HTML;
-
-            $bodyHtml .= $quotedHtml;
-        }
+        $bodyHtml .= $this->buildQuotedThread($message, $gmailService);
 
         $from = $inbox->reply_from_email ?: $inbox->email_address ?: config('mail.from.address');
 
@@ -151,6 +97,31 @@ class SendTicketReplyJob implements ShouldQueue
             ->whereNotNull('rfc_message_id')
             ->latest('created_at')
             ->value('rfc_message_id');
+
+        // Atomic check-and-mark: prevent duplicate sends on job retry
+        $shouldProceed = DB::transaction(function () use ($message): bool {
+            /** @var TicketMessage|null $locked */
+            $locked = TicketMessage::query()
+                ->where('id', $message->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($locked === null) {
+                return false;
+            }
+
+            if ($locked->gmail_message_id !== null || $locked->send_attempted_at !== null) {
+                return false;
+            }
+
+            $locked->update(['send_attempted_at' => now()]);
+
+            return true;
+        });
+
+        if (! $shouldProceed) {
+            return;
+        }
 
         $providerMessageId = null;
 
@@ -189,6 +160,63 @@ class SendTicketReplyJob implements ShouldQueue
         // fails after a successful send, the sentinel remains set, preventing
         // duplicate delivery on retry.
         $message->update(['gmail_message_id' => $providerMessageId]);
+    }
+
+    /**
+     * Quote the earlier public conversation under the reply, newest first, so the
+     * customer can read back to the start of the ticket. When the reply is linked to
+     * a specific message, the thread is quoted up to and including that message.
+     * Internal notes are for colleagues only and are never quoted.
+     */
+    private function buildQuotedThread(TicketMessage $message, GmailService $gmailService): string
+    {
+        $linkedParent = $message->inReplyTo?->visibility === MessageVisibility::Public
+            ? $message->inReplyTo
+            : null;
+
+        $quotedMessages = TicketMessage::withoutGlobalScopes()
+            ->with(['authorContact', 'authorUser'])
+            ->where('ticket_id', $message->ticket_id)
+            ->where('id', '!=', $message->id)
+            ->where('visibility', MessageVisibility::Public)
+            ->whereNotNull('body')
+            ->where('body', '!=', '')
+            ->where('created_at', '<=', $linkedParent?->created_at ?? $message->created_at)
+            ->latest('created_at')
+            ->limit(self::MAX_QUOTED_MESSAGES)
+            ->get();
+
+        if ($quotedMessages->isEmpty()) {
+            return '';
+        }
+
+        $firstMessageId = TicketMessage::withoutGlobalScopes()
+            ->where('ticket_id', $message->ticket_id)
+            ->oldest('created_at')
+            ->value('id');
+
+        $quotedEntries = $quotedMessages->map(function (TicketMessage $quoted) use ($firstMessageId, $gmailService): string {
+            $date = $quoted->created_at?->format('D, d M Y') ?? '';
+            $author = $quoted->author_type === MessageAuthorType::Contact
+                ? ($quoted->authorContact?->name ?? $quoted->authorUser?->name ?? 'Onbekend')
+                : ($quoted->authorUser?->name ?? 'Onbekend');
+            $label = htmlspecialchars("Op {$date} schreef {$author}:", ENT_QUOTES | ENT_HTML5);
+
+            $body = $quoted->author_type === MessageAuthorType::Contact && $quoted->id !== $firstMessageId
+                ? $gmailService->stripQuotedThread($quoted->body)
+                : $quoted->body;
+
+            return <<<HTML
+                <div style="margin:0 0 1em">
+                    <p style="color:#555;font-size:.85em;margin:0 0 .5em">{$label}</p>
+                    <blockquote style="margin:0;padding:0">{$body}</blockquote>
+                </div>
+                HTML;
+        })->implode('');
+
+        return <<<HTML
+            <div class="velo-mail-quote" style="margin-top:1em;padding-left:1ex;border-left:2px solid #ccc">{$quotedEntries}</div>
+            HTML;
     }
 
     public function failed(\Throwable $exception): void
