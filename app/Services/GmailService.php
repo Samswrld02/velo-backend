@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Models\Inbox;
 use Carbon\Carbon;
+use Dom\Element;
+use Dom\HTMLDocument;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\DB;
@@ -26,6 +28,21 @@ class GmailService
      * Gmail's per-user limit (~50 messages.get per second).
      */
     private const FETCH_DELAY_MS = 100;
+
+    /**
+     * Blocks in which mail clients wrap the quoted earlier conversation of a reply.
+     */
+    private const QUOTED_THREAD_SELECTORS = '.gmail_quote_container, .gmail_quote, .velo-mail-quote, blockquote[type="cite"], .moz-cite-prefix, .yahoo_quoted';
+
+    /**
+     * Outlook marks where the quoted conversation starts; everything after it is quote.
+     */
+    private const OUTLOOK_REPLY_SEPARATOR_SELECTORS = '#appendonsend, #divRplyFwdMsg, #mail-editor-reference-message-container';
+
+    /**
+     * The "On … wrote:" line a mail client puts above a quoted reply, in English or Dutch.
+     */
+    private const ATTRIBUTION_PATTERN = '/^(On\s.+\swrote:|Op\s.+\s(schreef|geschreven)\s?.*:)$/is';
 
     /**
      * Get a valid access token for the given inbox, refreshing if needed.
@@ -457,6 +474,91 @@ class GmailService
             : now()->addMinutes(15);
 
         throw new GmailRateLimitedException($retryAfter);
+    }
+
+    /**
+     * Remove the quoted earlier conversation that a mail client appends to a reply,
+     * so only the sender's new text remains. The thread itself already lives in Velo.
+     *
+     * Returns the original body when nothing would be left after stripping.
+     */
+    public function stripQuotedThread(string $body): string
+    {
+        $isHtml = preg_match('/<\/?(html|body|div|p|br|span|table|blockquote|a|b|i|u|strong|em|ul|ol|li|img|font|hr|h[1-6])\b[^>]*>/i', $body) === 1;
+        $stripped = $isHtml ? $this->stripQuotedHtml($body) : $this->stripQuotedPlainText($body);
+
+        $remainingText = trim(html_entity_decode(strip_tags($stripped), ENT_QUOTES | ENT_HTML5, 'UTF-8'), " \t\n\r\0\x0B\u{00A0}");
+
+        return $remainingText === '' ? $body : $stripped;
+    }
+
+    private function stripQuotedHtml(string $body): string
+    {
+        $document = HTMLDocument::createFromString($body, LIBXML_NOERROR);
+        $quoteSelectors = self::QUOTED_THREAD_SELECTORS.', '.self::OUTLOOK_REPLY_SEPARATOR_SELECTORS;
+
+        if ($document->querySelector($quoteSelectors) === null) {
+            return $body;
+        }
+
+        foreach ($document->querySelectorAll(self::QUOTED_THREAD_SELECTORS) as $quote) {
+            if (! $quote->isConnected) {
+                continue;
+            }
+
+            $this->removeAttributionBefore($quote);
+            $quote->remove();
+        }
+
+        foreach ($document->querySelectorAll(self::OUTLOOK_REPLY_SEPARATOR_SELECTORS) as $separator) {
+            if (! $separator->isConnected) {
+                continue;
+            }
+
+            if ($separator->previousElementSibling?->tagName === 'HR') {
+                $separator->previousElementSibling->remove();
+            }
+
+            while ($separator->nextSibling !== null) {
+                $separator->nextSibling->remove();
+            }
+
+            $separator->remove();
+        }
+
+        if (preg_match('/<html[\s>]/i', $body) === 1) {
+            return $document->saveHtml();
+        }
+
+        return $document->body?->innerHTML ?? $body;
+    }
+
+    /**
+     * Apple Mail puts the "On … wrote:" line right before the quote instead of inside it.
+     */
+    private function removeAttributionBefore(Element $quote): void
+    {
+        while (($previous = $quote->previousElementSibling) !== null
+            && preg_match(self::ATTRIBUTION_PATTERN, trim($previous->textContent ?? '')) === 1) {
+            $previous->remove();
+        }
+    }
+
+    private function stripQuotedPlainText(string $body): string
+    {
+        $lines = preg_split('/\r\n|\r|\n/', $body);
+
+        foreach ($lines as $index => $line) {
+            $trimmedLine = trim($line);
+
+            if (str_starts_with($trimmedLine, '>')
+                || preg_match(self::ATTRIBUTION_PATTERN, $trimmedLine) === 1
+                || preg_match('/^-{2,}\s*(Original Message|Oorspronkelijk bericht)\s*-{2,}$/i', $trimmedLine) === 1) {
+                return rtrim(implode("\n", array_slice($lines, 0, $index)));
+            }
+        }
+
+        return $body;
     }
 
     private function decodeBase64(string $data): string
