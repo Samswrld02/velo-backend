@@ -571,7 +571,7 @@ it('sends Gmail reply with In-Reply-To from rfc_message_id', function (): void {
         'rfc_message_id' => '<original-msg@mail.gmail.com>',
     ]);
 
-    $gmailService = Mockery::mock(GmailService::class);
+    $gmailService = Mockery::mock(GmailService::class)->makePartial();
     $gmailService->shouldReceive('refreshTokenIfNeeded')->andReturn('test-token');
     $gmailService->shouldReceive('sendEmail')
         ->once()
@@ -749,6 +749,147 @@ it('prefers in_reply_to_message_id over fallback query for quote', function (): 
         return str_contains($request->url(), 'postmarkapp.com')
             && str_contains($data['HtmlBody'], 'Dit is het oudere bericht.')
             && ! str_contains($data['HtmlBody'], 'Dit is het nieuwere bericht.');
+    });
+});
+
+it('quotes the whole public thread newest first so the customer can read back to the start', function (): void {
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $this->contact->id,
+        'body' => '<p>Eerste vraag van de klant.</p>',
+        'created_at' => now()->subHours(3),
+    ]);
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Agent,
+        'author_id' => $this->user->id,
+        'body' => '<p>Eerste antwoord van de agent.</p>',
+        'created_at' => now()->subHours(2),
+    ]);
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Agent,
+        'author_id' => $this->user->id,
+        'visibility' => MessageVisibility::Internal,
+        'body' => '<p>Interne notitie midden in de thread.</p>',
+        'created_at' => now()->subMinutes(90),
+    ]);
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $this->contact->id,
+        'body' => '<p>Tweede vraag van de klant.</p>',
+        'created_at' => now()->subHour(),
+    ]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(function ($request) {
+        $html = $request->data()['HtmlBody'] ?? '';
+        $positions = array_map(fn (string $text) => strpos($html, $text), [
+            'Bedankt voor uw bericht.',
+            'Tweede vraag van de klant.',
+            'Eerste antwoord van de agent.',
+            'Eerste vraag van de klant.',
+        ]);
+
+        return str_contains($request->url(), 'postmarkapp.com')
+            && ! in_array(false, $positions, true)
+            && $positions === array_values(array_unique($positions))
+            && $positions == collect($positions)->sort()->values()->all()
+            && substr_count($html, 'velo-mail-quote') === 1
+            && str_contains($html, 'schreef Jan de Vries:')
+            && str_contains($html, 'schreef Agent Piet:')
+            && ! str_contains($html, 'Interne notitie midden in de thread.');
+    });
+});
+
+it('quotes the thread up to and including the message being replied to', function (): void {
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $this->contact->id,
+        'body' => '<p>Eerste vraag van de klant.</p>',
+        'created_at' => now()->subHours(3),
+    ]);
+    $repliedTo = TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $this->contact->id,
+        'body' => '<p>Bericht waarop gereageerd wordt.</p>',
+        'created_at' => now()->subHours(2),
+    ]);
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $this->contact->id,
+        'body' => '<p>Later bericht.</p>',
+        'created_at' => now()->subHour(),
+    ]);
+
+    $this->message->update(['in_reply_to_message_id' => $repliedTo->id]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(function ($request) {
+        $html = $request->data()['HtmlBody'] ?? '';
+
+        return str_contains($request->url(), 'postmarkapp.com')
+            && str_contains($html, 'Bericht waarop gereageerd wordt.')
+            && str_contains($html, 'Eerste vraag van de klant.')
+            && ! str_contains($html, 'Later bericht.');
+    });
+});
+
+it('quotes at most the 25 most recent messages of the thread', function (): void {
+    foreach (range(1, 26) as $number) {
+        TicketMessage::factory()->create([
+            'ticket_id' => $this->ticket->id,
+            'author_type' => MessageAuthorType::Contact,
+            'author_id' => $this->contact->id,
+            'body' => "<p>Bericht nummer {$number}.</p>",
+            'created_at' => now()->subMinutes(100 - $number),
+        ]);
+    }
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(function ($request) {
+        $html = $request->data()['HtmlBody'] ?? '';
+
+        return str_contains($request->url(), 'postmarkapp.com')
+            && str_contains($html, 'Bericht nummer 26.')
+            && str_contains($html, 'Bericht nummer 2.')
+            && ! str_contains($html, 'Bericht nummer 1.');
+    });
+});
+
+it('leaves out a quote that an older customer reply still carries, but keeps the first message whole', function (): void {
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $this->contact->id,
+        'body' => '<div>Zie het doorgestuurde bericht.</div><div class="gmail_quote">Doorgestuurde inhoud.</div>',
+        'created_at' => now()->subHours(2),
+    ]);
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'author_type' => MessageAuthorType::Contact,
+        'author_id' => $this->contact->id,
+        'body' => '<div>Nieuwe reactie.</div><div class="gmail_quote">Oud geciteerd antwoord.</div>',
+        'created_at' => now()->subHour(),
+    ]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(function ($request) {
+        $html = $request->data()['HtmlBody'] ?? '';
+
+        return str_contains($request->url(), 'postmarkapp.com')
+            && str_contains($html, 'Doorgestuurde inhoud.')
+            && str_contains($html, 'Nieuwe reactie.')
+            && ! str_contains($html, 'Oud geciteerd antwoord.');
     });
 });
 
