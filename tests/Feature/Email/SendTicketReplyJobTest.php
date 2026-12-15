@@ -1035,3 +1035,52 @@ it('logs critical when job permanently fails', function (): void {
         })
         ->once();
 });
+
+it('starts the email with exactly the ticket subject when an agent created the ticket', function (): void {
+    $this->ticket->update(['created_by' => $this->user->id]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(fn ($request) => $request->data()['Subject'] === 'Test onderwerp');
+});
+
+it('sends a follow-up on an agent created ticket as a reply to the ticket subject', function (): void {
+    $this->ticket->update(['created_by' => $this->user->id]);
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'visibility' => MessageVisibility::Public,
+        'gmail_message_id' => 'already-sent-id',
+        'created_at' => now()->subHour(),
+    ]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(fn ($request) => $request->data()['Subject'] === 'Re: Test onderwerp');
+});
+
+it('keeps the ticket subject but uses the template body when an agent created the ticket', function (): void {
+    $template = EmailTemplate::factory()->for($this->organization)->create([
+        'subject' => 'Update over {subject}',
+        'body_html' => '<p>Beste {requester_name}, {reaction}</p>',
+    ]);
+    $this->organization->update(['default_email_template_id' => $template->id]);
+    $this->ticket->update(['created_by' => $this->user->id]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(fn ($request) => $request->data()['Subject'] === 'Test onderwerp'
+        && str_contains($request->data()['HtmlBody'], 'Beste Jan de Vries'));
+});
+
+it('keeps the ticket marker of the template for Postmark, which links customer replies by it', function (): void {
+    $template = EmailTemplate::factory()->for($this->organization)->create([
+        'subject' => '[Ticket {ticket_number}] {subject}',
+        'body_html' => '{reaction}',
+    ]);
+    $this->organization->update(['default_email_template_id' => $template->id]);
+    $this->ticket->update(['created_by' => $this->user->id]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(fn ($request) => $request->data()['Subject'] === "Test onderwerp [Ticket #{$this->ticket->ticket_number}]");
+});

@@ -86,6 +86,12 @@ class SendTicketReplyJob implements ShouldQueue
             }
         }
 
+        $sendsViaGmail = $inbox->connection_type === 'gmail' && ! empty($inbox->gmail_credentials['connected']);
+
+        if ($ticket->created_by !== null) {
+            $subject = $this->buildStartedConversationSubject($message, $subject, $sendsViaGmail);
+        }
+
         $bodyHtml .= $this->buildQuotedThread($message, $gmailService);
 
         $from = $inbox->reply_from_email ?: $inbox->email_address ?: config('mail.from.address');
@@ -126,7 +132,7 @@ class SendTicketReplyJob implements ShouldQueue
         $providerMessageId = null;
 
         try {
-            if ($inbox->connection_type === 'gmail' && ! empty($inbox->gmail_credentials['connected'])) {
+            if ($sendsViaGmail) {
                 $accessToken = $gmailService->refreshTokenIfNeeded($inbox);
 
                 $result = $gmailService->sendEmail(
@@ -160,6 +166,32 @@ class SendTicketReplyJob implements ShouldQueue
         // fails after a successful send, the sentinel remains set, preventing
         // duplicate delivery on retry.
         $message->update(['gmail_message_id' => $providerMessageId]);
+    }
+
+    /**
+     * An agent who creates a ticket starts the email conversation: the first email
+     * carries exactly the ticket subject, later ones are a reply to it. Postmark
+     * links customer replies by the [Ticket #n] marker, so a marker from the
+     * organization's template is kept there.
+     */
+    private function buildStartedConversationSubject(TicketMessage $message, string $defaultSubject, bool $sendsViaGmail): string
+    {
+        $ticket = $message->ticket;
+
+        $hasEarlierEmail = TicketMessage::query()
+            ->where('ticket_id', $ticket->id)
+            ->where('id', '!=', $message->id)
+            ->where('visibility', MessageVisibility::Public)
+            ->whereNotNull('gmail_message_id')
+            ->exists();
+
+        $subject = $hasEarlierEmail ? "Re: {$ticket->subject}" : $ticket->subject;
+
+        if (! $sendsViaGmail && preg_match('/\[Ticket #\d+\]/i', $defaultSubject, $marker)) {
+            $subject .= " {$marker[0]}";
+        }
+
+        return $subject;
     }
 
     /**
