@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Enums\MessageAuthorType;
 use App\Enums\MessageVisibility;
 use App\Models\EmailTemplate;
+use App\Models\Ticket;
 use App\Models\TicketMessage;
 use App\Services\GmailService;
 use App\Services\PostmarkService;
@@ -12,6 +13,7 @@ use App\Services\TemplateVariableService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -166,6 +168,42 @@ class SendTicketReplyJob implements ShouldQueue
         // fails after a successful send, the sentinel remains set, preventing
         // duplicate delivery on retry.
         $message->update(['gmail_message_id' => $providerMessageId]);
+
+        if ($sendsViaGmail && $ticket->created_by !== null) {
+            $this->rememberGmailConversation($message, $result, $accessToken, $gmailService);
+        }
+    }
+
+    /**
+     * Link an agent created ticket to the Gmail conversation it started, so the
+     * customer's answer is synced into this ticket instead of a new one. The email
+     * is already sent here, so a failed Message-ID lookup must not fail the job.
+     *
+     * @param  array<string, mixed>  $sentEmail
+     */
+    private function rememberGmailConversation(TicketMessage $message, array $sentEmail, string $accessToken, GmailService $gmailService): void
+    {
+        if (! empty($sentEmail['threadId'])) {
+            Ticket::withoutGlobalScopes()
+                ->where('id', $message->ticket_id)
+                ->whereNull('gmail_thread_id')
+                ->update(['gmail_thread_id' => $sentEmail['threadId']]);
+        }
+
+        if (empty($sentEmail['id'])) {
+            return;
+        }
+
+        try {
+            $message->update([
+                'rfc_message_id' => $gmailService->fetchMessageIdHeader($accessToken, $sentEmail['id']),
+            ]);
+        } catch (ConnectionException $e) {
+            Log::warning('Message-ID van verzonden ticketmail ophalen mislukt', [
+                'message_id' => $message->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     /**

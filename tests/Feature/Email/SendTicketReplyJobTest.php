@@ -15,6 +15,7 @@ use App\Services\GmailService;
 use App\Services\PostmarkService;
 use App\Services\TemplateVariableService;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -1083,4 +1084,61 @@ it('keeps the ticket marker of the template for Postmark, which links customer r
     runJob($this->message, $this->organization->id);
 
     Http::assertSent(fn ($request) => $request->data()['Subject'] === "Test onderwerp [Ticket #{$this->ticket->ticket_number}]");
+});
+
+/**
+ * Connect the inbox to Gmail and let the Gmail API accept one sent email.
+ */
+function fakeGmailSend(Inbox $inbox, mixed $metadataResponse): void
+{
+    $inbox->update([
+        'connection_type' => 'gmail',
+        'gmail_credentials' => [
+            'access_token' => 'test-token',
+            'refresh_token' => 'test-refresh',
+            'expires_at' => now()->addHour()->getTimestampMs(),
+            'connected' => true,
+            'client_id' => 'test-client-id',
+            'client_secret' => 'test-client-secret',
+        ],
+    ]);
+
+    Http::swap(new Factory);
+    Http::fake([
+        '*/messages/send' => Http::response(['id' => 'sent-id', 'threadId' => 'new-thread']),
+        '*/messages/sent-id?*' => $metadataResponse,
+    ]);
+}
+
+it('remembers the Gmail conversation of an agent created ticket', function (): void {
+    fakeGmailSend($this->inbox, Http::response(['payload' => ['headers' => [
+        ['name' => 'Message-ID', 'value' => '<sent@mail.gmail.com>'],
+    ]]]));
+    $this->ticket->update(['created_by' => $this->user->id]);
+
+    runJob($this->message, $this->organization->id);
+
+    expect($this->ticket->fresh()->gmail_thread_id)->toBe('new-thread')
+        ->and($this->message->fresh()->rfc_message_id)->toBe('<sent@mail.gmail.com>');
+});
+
+it('keeps the Gmail conversation an agent created ticket already has', function (): void {
+    fakeGmailSend($this->inbox, Http::response([], 404));
+    $this->ticket->update(['created_by' => $this->user->id, 'gmail_thread_id' => 'first-thread']);
+
+    runJob($this->message, $this->organization->id);
+
+    expect($this->ticket->fresh()->gmail_thread_id)->toBe('first-thread');
+});
+
+it('counts the email as sent when its Message-ID cannot be fetched', function (): void {
+    fakeGmailSend($this->inbox, Http::failedConnection());
+    $this->ticket->update(['created_by' => $this->user->id]);
+
+    runJob($this->message, $this->organization->id);
+
+    expect($this->message->fresh())
+        ->gmail_message_id->toBe('sent-id')
+        ->rfc_message_id->toBeNull()
+        ->and($this->ticket->fresh()->gmail_thread_id)->toBe('new-thread');
 });
