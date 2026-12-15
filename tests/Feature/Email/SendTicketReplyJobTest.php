@@ -15,6 +15,7 @@ use App\Services\GmailService;
 use App\Services\PostmarkService;
 use App\Services\TemplateVariableService;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -1034,4 +1035,110 @@ it('logs critical when job permanently fails', function (): void {
                 && $context['error'] === 'API timeout';
         })
         ->once();
+});
+
+it('starts the email with exactly the ticket subject when an agent created the ticket', function (): void {
+    $this->ticket->update(['created_by' => $this->user->id]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(fn ($request) => $request->data()['Subject'] === 'Test onderwerp');
+});
+
+it('sends a follow-up on an agent created ticket as a reply to the ticket subject', function (): void {
+    $this->ticket->update(['created_by' => $this->user->id]);
+    TicketMessage::factory()->create([
+        'ticket_id' => $this->ticket->id,
+        'visibility' => MessageVisibility::Public,
+        'gmail_message_id' => 'already-sent-id',
+        'created_at' => now()->subHour(),
+    ]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(fn ($request) => $request->data()['Subject'] === 'Re: Test onderwerp');
+});
+
+it('keeps the ticket subject but uses the template body when an agent created the ticket', function (): void {
+    $template = EmailTemplate::factory()->for($this->organization)->create([
+        'subject' => 'Update over {subject}',
+        'body_html' => '<p>Beste {requester_name}, {reaction}</p>',
+    ]);
+    $this->organization->update(['default_email_template_id' => $template->id]);
+    $this->ticket->update(['created_by' => $this->user->id]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(fn ($request) => $request->data()['Subject'] === 'Test onderwerp'
+        && str_contains($request->data()['HtmlBody'], 'Beste Jan de Vries'));
+});
+
+it('keeps the ticket marker of the template for Postmark, which links customer replies by it', function (): void {
+    $template = EmailTemplate::factory()->for($this->organization)->create([
+        'subject' => '[Ticket {ticket_number}] {subject}',
+        'body_html' => '{reaction}',
+    ]);
+    $this->organization->update(['default_email_template_id' => $template->id]);
+    $this->ticket->update(['created_by' => $this->user->id]);
+
+    runJob($this->message, $this->organization->id);
+
+    Http::assertSent(fn ($request) => $request->data()['Subject'] === "Test onderwerp [Ticket #{$this->ticket->ticket_number}]");
+});
+
+/**
+ * Connect the inbox to Gmail and let the Gmail API accept one sent email.
+ */
+function fakeGmailSend(Inbox $inbox, mixed $metadataResponse): void
+{
+    $inbox->update([
+        'connection_type' => 'gmail',
+        'gmail_credentials' => [
+            'access_token' => 'test-token',
+            'refresh_token' => 'test-refresh',
+            'expires_at' => now()->addHour()->getTimestampMs(),
+            'connected' => true,
+            'client_id' => 'test-client-id',
+            'client_secret' => 'test-client-secret',
+        ],
+    ]);
+
+    Http::swap(new Factory);
+    Http::fake([
+        '*/messages/send' => Http::response(['id' => 'sent-id', 'threadId' => 'new-thread']),
+        '*/messages/sent-id?*' => $metadataResponse,
+    ]);
+}
+
+it('remembers the Gmail conversation of an agent created ticket', function (): void {
+    fakeGmailSend($this->inbox, Http::response(['payload' => ['headers' => [
+        ['name' => 'Message-ID', 'value' => '<sent@mail.gmail.com>'],
+    ]]]));
+    $this->ticket->update(['created_by' => $this->user->id]);
+
+    runJob($this->message, $this->organization->id);
+
+    expect($this->ticket->fresh()->gmail_thread_id)->toBe('new-thread')
+        ->and($this->message->fresh()->rfc_message_id)->toBe('<sent@mail.gmail.com>');
+});
+
+it('keeps the Gmail conversation an agent created ticket already has', function (): void {
+    fakeGmailSend($this->inbox, Http::response([], 404));
+    $this->ticket->update(['created_by' => $this->user->id, 'gmail_thread_id' => 'first-thread']);
+
+    runJob($this->message, $this->organization->id);
+
+    expect($this->ticket->fresh()->gmail_thread_id)->toBe('first-thread');
+});
+
+it('counts the email as sent when its Message-ID cannot be fetched', function (): void {
+    fakeGmailSend($this->inbox, Http::failedConnection());
+    $this->ticket->update(['created_by' => $this->user->id]);
+
+    runJob($this->message, $this->organization->id);
+
+    expect($this->message->fresh())
+        ->gmail_message_id->toBe('sent-id')
+        ->rfc_message_id->toBeNull()
+        ->and($this->ticket->fresh()->gmail_thread_id)->toBe('new-thread');
 });

@@ -618,7 +618,7 @@ class GmailService
         $lines = [
             "From: {$from}",
             "To: {$to}",
-            "Subject: {$subject}",
+            'Subject: '.$this->encodeSubject($subject),
             'MIME-Version: 1.0',
             "Content-Type: multipart/alternative; boundary=\"{$boundary}\"",
         ];
@@ -658,5 +658,20 @@ class GmailService
         }
 
         return $response->json();
+    }
+
+    /**
+     * Mail headers are ASCII only and end at a line break, so other characters are
+     * encoded (RFC 2047) and line breaks become a space.
+     */
+    private function encodeSubject(string $subject): string
+    {
+        $singleLine = (string) preg_replace('/\s*[\r\n]+\s*/', ' ', $subject);
+
+        if (mb_check_encoding($singleLine, 'ASCII')) {
+            return $singleLine;
+        }
+
+        return mb_encode_mimeheader($singleLine, 'UTF-8', 'B', "\r\n", strlen('Subject: '));
     }
 }

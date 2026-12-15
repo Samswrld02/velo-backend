@@ -3,10 +3,13 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Enums\ErrorCode;
+use App\Enums\MessageAuthorType;
+use App\Enums\MessageVisibility;
 use App\Enums\TicketChannel;
 use App\Enums\TicketPriority;
 use App\Enums\TicketStatus;
 use App\Enums\TicketType;
+use App\Events\MessageCreated;
 use App\Events\TicketUpdated;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Ticket\StoreTicketRequest;
@@ -14,11 +17,13 @@ use App\Http\Requests\Ticket\UpdateTicketRequest;
 use App\Http\Resources\TicketCollection;
 use App\Http\Resources\TicketResource;
 use App\Jobs\ExecuteAutomationRulesJob;
+use App\Jobs\SendTicketReplyJob;
 use App\Models\ActivityLog;
 use App\Models\Contact;
 use App\Models\Inbox;
 use App\Models\Ticket;
 use App\Models\TicketAssignee;
+use App\Models\User;
 use App\Services\SlaService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
@@ -88,7 +93,7 @@ class TicketController extends Controller
     {
         $this->authorize('create', Ticket::class);
 
-        $validated = $request->validated();
+        $validated = $request->safe()->except('send_email');
         $organizationId = app('current_organization_id');
         $user = $request->user();
 
@@ -135,6 +140,10 @@ class TicketController extends Controller
 
         $slaService->calculateDeadline($ticket);
 
+        if ($request->boolean('send_email')) {
+            $this->startEmail($ticket, $user);
+        }
+
         ExecuteAutomationRulesJob::dispatch($ticket->inbox_id, 'ticket_created', $ticket->id);
 
         $ticket->load(['requester', 'assignees', 'inbox']);
@@ -142,6 +151,26 @@ class TicketController extends Controller
         return (new TicketResource($ticket))
             ->response()
             ->setStatusCode(201);
+    }
+
+    /**
+     * Start the email conversation: the description becomes the first public message
+     * and is emailed to the requester. It is plain text, so it is escaped for the HTML body.
+     */
+    private function startEmail(Ticket $ticket, User $user): void
+    {
+        $message = $ticket->messages()->create([
+            'author_type' => MessageAuthorType::Agent->value,
+            'author_id' => $user->id,
+            'visibility' => MessageVisibility::Public->value,
+            'body' => nl2br(e($ticket->description)),
+            'via' => 'email',
+        ]);
+
+        $ticket->update(['first_response_at' => now()]);
+
+        SendTicketReplyJob::dispatch($message->id, $ticket->organization_id);
+        MessageCreated::dispatch($message->id, $ticket->id, $ticket->organization_id);
     }
 
     public function update(UpdateTicketRequest $request, Ticket $ticket): TicketResource
